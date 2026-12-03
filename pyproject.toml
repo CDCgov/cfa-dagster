@@ -13,6 +13,7 @@ dependencies = [
     "azure-batch~=15.1.0",
     "azure-mgmt-appcontainers~=4.0.0",
     "azure-mgmt-subscription~=3.1.1",
+    "azure-mgmt-containerservice>=35,<42",
     "dagster-azure~=0.29.2",
     "dagster-docker~=0.29.2",
     "dagster>=1.12.2,<1.14",
@@ -25,6 +26,8 @@ dependencies = [
     # Tracked upstream in dagster-io/dagster#34232, #34235 and #33959.
     "sqlalchemy<2.1",
     "dagster-k8s~=0.29.2",
+    # Newer generated model annotations are incompatible with dagster-k8s 0.29.3.
+    "kubernetes>=32,<34",
     "aiofiles~=24.1.0",
     "azure-keyvault-secrets",
     "psutil",

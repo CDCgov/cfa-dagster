@@ -4,11 +4,11 @@
 import logging
 import os
 
+from .aks import aks_executor
 from .azure_adls2.filesystem_io_manager import ADLS2FilesystemIOManager
 from .azure_adls2.filesystem_path import ADLS2Path
 from .azure_adls2.pickle_io_manager import ADLS2PickleIOManager
 from .azure_batch.executor import azure_batch_executor
-from .k8s.executor import k8s_job_executor
 from .azure_container_app_job.executor import azure_container_app_job_executor
 from .azure_container_app_job.launcher import AzureContainerAppJobRunLauncher
 from .azure_container_instance.executor import (
@@ -35,7 +35,9 @@ from .execution import (
     SelectorConfig,
     dynamic_executor,
 )
+from .k8s.executor import k8s_job_executor
 from .utils import (
+    AZURE_RESOURCE_GROUP,
     collect_definitions,
     get_latest_metadata_for_partition,
     get_run_timestamp,

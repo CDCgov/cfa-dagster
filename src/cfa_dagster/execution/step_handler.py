@@ -1,7 +1,9 @@
+import json
 import logging
 import os
 import subprocess
 from collections.abc import Iterator
+from copy import deepcopy
 from typing import cast
 
 import dagster._check as check
@@ -22,12 +24,14 @@ from dagster._core.executor.step_delegating import (
 
 # used via globals()[executor_class_name]
 # ruff: noqa: F401
-from ..k8s.executor import k8s_job_executor
-
+from ..aks import aks_executor
 from ..azure_batch import azure_batch_executor
 from ..azure_container_app_job import azure_container_app_job_executor
 from ..azure_container_instance import azure_container_instance_executor
 from ..docker import docker_executor
+
+# ruff: noqa: F401
+from ..k8s.executor import k8s_job_executor
 
 # using relative import to avoid circular dependency
 from ..profiling import (
@@ -199,7 +203,7 @@ def create_executor_step_handler(
     execution_config: ExecutionConfig,
 ) -> StepDelegatingExecutor:
     executor_class_name = execution_config.executor.class_name
-    executor_config = execution_config.executor.config
+    executor_config = deepcopy(execution_config.executor.config)
     profiling = ProfilingConfig.from_config(executor_config)
 
     try:
@@ -305,7 +309,9 @@ class RoutingStepHandler(StepHandler):
                     f"from executor config: '{executor_config.executor}'"
                 )
 
-        handler_key = execution_config.executor.class_name
+        handler_key = json.dumps(
+            execution_config.executor.to_run_config(), sort_keys=True
+        )
         if handler_key not in self._handler_cache:
             self._handler_cache[handler_key] = create_executor_step_handler(
                 self._init_context,

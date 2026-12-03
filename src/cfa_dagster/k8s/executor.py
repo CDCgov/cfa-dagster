@@ -1,3 +1,4 @@
+import logging
 import os
 from collections.abc import Iterator
 from typing import cast
@@ -9,10 +10,14 @@ from dagster import (
     Map,
     Noneable,
     StringSource,
-    _check as check,
     executor,
 )
-from dagster._core.definitions.executor_definition import multiple_process_executor_requirements
+from dagster import (
+    _check as check,
+)
+from dagster._core.definitions.executor_definition import (
+    multiple_process_executor_requirements,
+)
 from dagster._core.definitions.metadata import MetadataValue
 from dagster._core.events import DagsterEvent, EngineEventData
 from dagster._core.execution.retries import RetryMode, get_retries_config
@@ -31,7 +36,6 @@ from dagster._core.executor.step_delegating import (
 )
 from dagster._utils.cached_method import cached_method
 from dagster._utils.merger import merge_dicts
-
 from dagster_k8s.client import DagsterKubernetesClient
 from dagster_k8s.container_context import K8sContainerContext
 from dagster_k8s.job import (
@@ -45,7 +49,6 @@ from dagster_k8s.job import (
 )
 from dagster_k8s.launcher import K8sRunLauncher
 from dagster_k8s.utils import get_deployment_id_label
-import logging
 
 log = logging.getLogger(__name__)
 
@@ -87,7 +90,11 @@ _K8S_EXECUTOR_CONFIG_SCHEMA = merge_dicts(
             description="Raw Kubernetes configuration for each step launched by the executor.",
         ),
         "per_step_k8s_config": Field(
-            Map(str, USER_DEFINED_K8S_JOB_CONFIG_SCHEMA, key_label_name="step_name"),
+            Map(
+                str,
+                USER_DEFINED_K8S_JOB_CONFIG_SCHEMA,
+                key_label_name="step_name",
+            ),
             is_required=False,
             default_value={},
             description="Per op k8s configuration overrides.",
@@ -154,7 +161,35 @@ def k8s_job_executor(init_context: InitExecutorContext) -> Executor:
 
     exc_cfg = init_context.executor_config
 
-    k8s_container_context = K8sContainerContext(
+    k8s_container_context = _get_k8s_container_context(exc_cfg)
+
+    if "load_incluster_config" in exc_cfg:
+        load_incluster_config = cast("bool", exc_cfg["load_incluster_config"])
+    else:
+        load_incluster_config = (
+            run_launcher.load_incluster_config if run_launcher else True
+        )
+
+    if "kubeconfig_file" in exc_cfg:
+        kubeconfig_file = cast("str | None", exc_cfg["kubeconfig_file"])
+    else:
+        kubeconfig_file = (
+            run_launcher.kubeconfig_file if run_launcher else None
+        )
+
+    handler = K8sStepHandler(
+        image=exc_cfg.get("job_image"),
+        container_context=k8s_container_context,
+        load_incluster_config=load_incluster_config,
+        kubeconfig_file=kubeconfig_file,
+        per_step_k8s_config=exc_cfg.get("per_step_k8s_config", {}),
+        enable_owner_references=exc_cfg.get("enable_owner_references", False),
+    )
+    return _create_step_executor(handler, exc_cfg)
+
+
+def _get_k8s_container_context(exc_cfg) -> K8sContainerContext:
+    return K8sContainerContext(
         image_pull_policy=exc_cfg.get("image_pull_policy"),  # type: ignore
         image_pull_secrets=exc_cfg.get("image_pull_secrets"),  # type: ignore
         service_account_name=exc_cfg.get("service_account_name"),  # type: ignore
@@ -170,33 +205,22 @@ def k8s_job_executor(init_context: InitExecutorContext) -> Executor:
         security_context=exc_cfg.get("security_context"),  # type: ignore
         # step_k8s_config feeds into the run_k8s_config field because it is merged
         # with any configuration for the run that was set on the run launcher or code location
-        run_k8s_config=UserDefinedDagsterK8sConfig.from_dict(exc_cfg.get("step_k8s_config", {})),
+        run_k8s_config=UserDefinedDagsterK8sConfig.from_dict(
+            exc_cfg.get("step_k8s_config", {})
+        ),
     )
 
-    if "load_incluster_config" in exc_cfg:
-        load_incluster_config = cast("bool", exc_cfg["load_incluster_config"])
-    else:
-        load_incluster_config = run_launcher.load_incluster_config if run_launcher else True
 
-    if "kubeconfig_file" in exc_cfg:
-        kubeconfig_file = cast("str | None", exc_cfg["kubeconfig_file"])
-    else:
-        kubeconfig_file = run_launcher.kubeconfig_file if run_launcher else None
-
+def _create_step_executor(
+    handler: StepHandler, exc_cfg
+) -> StepDelegatingExecutor:
     return StepDelegatingExecutor(
-        K8sStepHandler(
-            image=exc_cfg.get("job_image"),  # type: ignore
-            container_context=k8s_container_context,
-            load_incluster_config=load_incluster_config,
-            kubeconfig_file=kubeconfig_file,
-            per_step_k8s_config=exc_cfg.get("per_step_k8s_config", {}),
-            enable_owner_references=check.opt_bool_param(
-                exc_cfg.get("enable_owner_references"), "enable_owner_references", False
-            ),
-        ),
+        handler,
         retries=RetryMode.from_config(exc_cfg["retries"]),  # type: ignore
         max_concurrent=check.opt_int_elem(exc_cfg, "max_concurrent"),
-        tag_concurrency_limits=check.opt_list_elem(exc_cfg, "tag_concurrency_limits"),
+        tag_concurrency_limits=check.opt_list_elem(
+            exc_cfg, "tag_concurrency_limits"
+        ),
         should_verify_step=True,
         step_dependency_config=StepDependencyConfig.from_config(
             exc_cfg.get("step_dependency_config")  # type: ignore
@@ -219,6 +243,7 @@ class K8sStepHandler(StepHandler):
         k8s_client_core_api=None,
         per_step_k8s_config=None,
         enable_owner_references=False,
+        job_config: DagsterK8sJobConfig | None = None,
     ):
         super().__init__()
 
@@ -227,31 +252,39 @@ class K8sStepHandler(StepHandler):
             container_context, "container_context", K8sContainerContext
         )
         self._kubeconfig_file = None
-        if load_incluster_config:
-            check.invariant(
-                kubeconfig_file is None,
-                "`kubeconfig_file` is set but `load_incluster_config` is True.",
-            )
-            kubernetes.config.load_incluster_config()
-        else:
-            check.opt_str_param(kubeconfig_file, "kubeconfig_file")
-            kubernetes.config.load_kube_config(kubeconfig_file)
-            self._kubeconfig_file = kubeconfig_file
+        self._job_config = job_config
+        if k8s_client_batch_api is None or k8s_client_core_api is None:
+            if load_incluster_config:
+                check.invariant(
+                    kubeconfig_file is None,
+                    "`kubeconfig_file` is set but `load_incluster_config` is True.",
+                )
+                kubernetes.config.load_incluster_config()
+            else:
+                check.opt_str_param(kubeconfig_file, "kubeconfig_file")
+                kubernetes.config.load_kube_config(kubeconfig_file)
+                self._kubeconfig_file = kubeconfig_file
 
         self._api_client = DagsterKubernetesClient.production_client(
             batch_api_override=k8s_client_batch_api,
             core_api_override=k8s_client_core_api,
         )
         self._per_step_k8s_config = check.opt_dict_param(
-            per_step_k8s_config, "per_step_k8s_config", key_type=str, value_type=dict
+            per_step_k8s_config,
+            "per_step_k8s_config",
+            key_type=str,
+            value_type=dict,
         )
         self._enable_owner_references = enable_owner_references
 
     def _get_step_key(self, step_handler_context: StepHandlerContext) -> str:
         step_keys_to_execute = cast(
-            "list[str]", step_handler_context.execute_step_args.step_keys_to_execute
+            "list[str]",
+            step_handler_context.execute_step_args.step_keys_to_execute,
         )
-        assert len(step_keys_to_execute) == 1, "Launching multiple steps is not currently supported"
+        assert len(step_keys_to_execute) == 1, (
+            "Launching multiple steps is not currently supported"
+        )
         return step_keys_to_execute[0]
 
     def _get_container_context(
@@ -278,9 +311,9 @@ class K8sStepHandler(StepHandler):
         )
         log.debug(f"per_op_override: {per_op_override}")
 
-        final_config = context.merge(K8sContainerContext(run_k8s_config=user_defined_k8s_config)).merge(
-            K8sContainerContext(run_k8s_config=per_op_override)
-        )
+        final_config = context.merge(
+            K8sContainerContext(run_k8s_config=user_defined_k8s_config)
+        ).merge(K8sContainerContext(run_k8s_config=per_op_override))
         log.debug(f"final_config: {final_config}")
 
         return final_config
@@ -296,7 +329,8 @@ class K8sStepHandler(StepHandler):
         if step_handler_context.execute_step_args.known_state:
             retry_state = step_handler_context.execute_step_args.known_state.get_retry_state()
             if retry_state.get_attempt_count(step_key):
-                return "dagster-step-%s-%d" % (name_key, retry_state.get_attempt_count(step_key))  # noqa: UP031
+                attempt = retry_state.get_attempt_count(step_key)
+                return f"dagster-step-{name_key}-{attempt}"
 
         return f"dagster-step-{name_key}"
 
@@ -315,11 +349,15 @@ class K8sStepHandler(StepHandler):
         if not namespace:
             return None
 
-        pod = self._api_client.get_pod_by_name(pod_name=hostname, namespace=namespace)
+        pod = self._api_client.get_pod_by_name(
+            pod_name=hostname, namespace=namespace
+        )
 
         return pod.metadata.name, pod.metadata.uid
 
-    def launch_step(self, step_handler_context: StepHandlerContext) -> Iterator[DagsterEvent]:
+    def launch_step(
+        self, step_handler_context: StepHandlerContext
+    ) -> Iterator[DagsterEvent]:
         step_key = self._get_step_key(step_handler_context)
 
         job_name = self._get_k8s_step_job_name(step_handler_context)
@@ -330,7 +368,7 @@ class K8sStepHandler(StepHandler):
         # job_config = container_context.get_k8s_job_config(
         #     self._executor_image, step_handler_context.instance.run_launcher
         # )
-        job_config = DagsterK8sJobConfig(
+        job_config = self._job_config or DagsterK8sJobConfig(
             job_image=self._executor_image,
             dagster_home=os.environ.get("DAGSTER_HOME"),
             instance_config_map="dagster-instance",
@@ -347,7 +385,9 @@ class K8sStepHandler(StepHandler):
             )
 
         if not job_config.job_image:
-            raise Exception("No image included in either executor config or the job")
+            raise RuntimeError(
+                "No image included in either executor config or the job"
+            )
 
         run = step_handler_context.dagster_run
         labels = {
@@ -359,7 +399,9 @@ class K8sStepHandler(StepHandler):
             labels["dagster/code-location"] = (
                 run.remote_job_origin.repository_origin.code_location_origin.location_name
             )
-        deployment_name_env_var = get_deployment_id_label(container_context.run_k8s_config)
+        deployment_name_env_var = get_deployment_id_label(
+            container_context.run_k8s_config
+        )
         if deployment_name_env_var:
             labels["dagster/deployment-name"] = deployment_name_env_var
 
@@ -367,7 +409,9 @@ class K8sStepHandler(StepHandler):
         if self._enable_owner_references:
             my_pod = self._detect_current_name_and_uid()
             if my_pod:
-                owner_references = [OwnerReference(kind="Pod", name=my_pod[0], uid=my_pod[1])]
+                owner_references = [
+                    OwnerReference(kind="Pod", name=my_pod[0], uid=my_pod[1])
+                ]
 
         job = construct_dagster_k8s_job(
             job_config=job_config,
@@ -397,9 +441,13 @@ class K8sStepHandler(StepHandler):
         )
 
         namespace = check.not_none(container_context.namespace)
-        self._api_client.create_namespaced_job_with_retries(body=job, namespace=namespace)
+        self._api_client.create_namespaced_job_with_retries(
+            body=job, namespace=namespace
+        )
 
-    def check_step_health(self, step_handler_context: StepHandlerContext) -> CheckStepHealthResult:
+    def check_step_health(
+        self, step_handler_context: StepHandlerContext
+    ) -> CheckStepHealthResult:
         step_key = self._get_step_key(step_handler_context)
 
         job_name = self._get_k8s_step_job_name(step_handler_context)
@@ -421,7 +469,9 @@ class K8sStepHandler(StepHandler):
 
         return CheckStepHealthResult.healthy()
 
-    def terminate_step(self, step_handler_context: StepHandlerContext) -> Iterator[DagsterEvent]:
+    def terminate_step(
+        self, step_handler_context: StepHandlerContext
+    ) -> Iterator[DagsterEvent]:
         step_key = self._get_step_key(step_handler_context)
 
         job_name = self._get_k8s_step_job_name(step_handler_context)
@@ -433,4 +483,6 @@ class K8sStepHandler(StepHandler):
             event_specific_data=EngineEventData(),
         )
 
-        self._api_client.delete_job(job_name=job_name, namespace=container_context.namespace)
+        self._api_client.delete_job(
+            job_name=job_name, namespace=container_context.namespace
+        )

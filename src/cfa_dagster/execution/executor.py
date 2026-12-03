@@ -1,6 +1,6 @@
 import logging
 import os
-from typing import Optional
+from copy import deepcopy
 
 import dagster._check as check
 from dagster import (
@@ -21,12 +21,12 @@ from dagster._core.executor.step_delegating import StepDelegatingExecutor
 
 # used via globals()[executor_class_name]
 # ruff: noqa: F401
-from ..k8s.executor import k8s_job_executor
-
+from ..aks import aks_executor
 from ..azure_batch import azure_batch_executor
 from ..azure_container_app_job import azure_container_app_job_executor
 from ..azure_container_instance import azure_container_instance_executor
 from ..docker import docker_executor
+from ..k8s.executor import k8s_job_executor
 from ..utils import require_dagster_user
 
 # using relative import to avoid circular dependency
@@ -45,7 +45,7 @@ def create_executor(
     execution_config: ExecutionConfig,
 ) -> StepDelegatingExecutor:
     executor_class_name = execution_config.executor.class_name
-    executor_config = execution_config.executor.config
+    executor_config = deepcopy(execution_config.executor.config)
 
     try:
         executor_class: ExecutorDefinition = globals()[executor_class_name]
