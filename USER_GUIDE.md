@@ -24,13 +24,13 @@ Dagster loads a code location, the run launcher starts a run, and the executor d
 
 The following table summarizes the execution options supported by cfa-dagster:
 
-| Executor | Where steps run | Build image | Update code location |
-| --- | --- | --- | --- |
-| `in_process_executor` | Local processes (simplest) | No | No |
-| `multiprocess_executor` | Separate local processes | No | No |
-| `docker_executor` | In Docker containers | Yes | No, unless the image is hosted remotely |
-| `azure_batch_executor` | As Azure Batch tasks | Yes | Only when deploying to production |
-| `azure_container_app_job_executor` | As Azure Container App Job executions | Yes | Only when deploying to production |
+| Executor                           | Where steps run                       | Build image | Update code location                    |
+| ---------------------------------- | ------------------------------------- | ----------- | --------------------------------------- |
+| `in_process_executor`              | Local processes (simplest)            | No          | No                                      |
+| `multiprocess_executor`            | Separate local processes              | No          | No                                      |
+| `docker_executor`                  | In Docker containers                  | Yes         | No, unless the image is hosted remotely |
+| `azure_batch_executor`             | As Azure Batch tasks                  | Yes         | Only when deploying to production       |
+| `azure_container_app_job_executor` | As Azure Container App Job executions | Yes         | Only when deploying to production       |
 
 For the complete workflow for each environment, see the [execution and deployment guide](website/docs/getting-started/execution.md).
 
