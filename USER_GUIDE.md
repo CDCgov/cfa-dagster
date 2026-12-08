@@ -15,7 +15,7 @@ See the [examples](examples/) first if you haven't done so already
 - [Partition](https://docs.dagster.io/guides/build/partitions-and-backfills/partitioning-assets): a parameter to an Asset that allows parallel compute
 - [Run Launcher](https://docs.dagster.io/deployment/execution/run-launchers#custom-run-launchers): the Python class that determines where the overall Dagster run starts, i.e. locally on your computer, in Docker, or in an Azure resource.
 - [Executor](https://docs.dagster.io/guides/operate/run-executors#for-a-code-location): the Python class that determines how the steps (Ops and Assets) run within the run launcher environment, such as in one process, in multiple processes, or as separate Azure tasks.
-- **Code location**: the workflow definitions and dependencies that Dagster loads. In production, a code location is deployed as a container image.
+- Code location: the workflow definitions and dependencies that Dagster loads. In production, a code location is deployed as a container image.
 - [Backfill](https://docs.dagster.io/guides/build/partitions-and-backfills/backfilling-data): Materializing multiple partitions of an Asset at once aka running a python function parallelized against a set of parameters
 
 ### Execution model
