@@ -13,7 +13,7 @@ See the [examples](examples/) first if you haven't done so already
 - [Op](https://docs.dagster.io/guides/build/ops#inputs): a python function that doesn’t return anything, or only produces temporary results.
 - [Job](https://docs.dagster.io/guides/build/jobs#uses): a python function that runs Assets or Ops with some configuration
 - [Partition](https://docs.dagster.io/guides/build/partitions-and-backfills/partitioning-assets): a parameter to an Asset that allows parallel compute
-- [Run Launcher](https://docs.dagster.io/deployment/execution/run-launchers#custom-run-launchers): the Python class that determines where the overall Dagster run starts, such as on your computer, in Docker, or in an Azure Container App Job.
+- [Run Launcher](https://docs.dagster.io/deployment/execution/run-launchers#custom-run-launchers): the Python class that determines where the overall Dagster run starts, i.e. locally on your computer, in Docker, or in an Azure resource.
 - [Executor](https://docs.dagster.io/guides/operate/run-executors#for-a-code-location): the Python class that determines how the steps (Ops and Assets) run within the run launcher environment, such as in one process, in multiple processes, or as separate Azure tasks.
 - **Code location**: the workflow definitions and dependencies that Dagster loads. In production, a code location is deployed as a container image.
 - [Backfill](https://docs.dagster.io/guides/build/partitions-and-backfills/backfilling-data): Materializing multiple partitions of an Asset at once aka running a python function parallelized against a set of parameters
@@ -26,8 +26,8 @@ The following table summarizes the execution options supported by cfa-dagster:
 
 | Executor | Where steps run | Build image | Update code location |
 | --- | --- | --- | --- |
-| `in_process_executor` | In the same process as the run | No | No |
-| `multiprocess_executor` | In separate local processes | No | No |
+| `in_process_executor` | Local processes (simplest) | No | No |
+| `multiprocess_executor` | Separate local processes | No | No |
 | `docker_executor` | In Docker containers | Yes | No, unless the image is hosted remotely |
 | `azure_batch_executor` | As Azure Batch tasks | Yes | Only when deploying to production |
 | `azure_container_app_job_executor` | As Azure Container App Job executions | Yes | Only when deploying to production |
