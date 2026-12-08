@@ -13,9 +13,26 @@ See the [examples](examples/) first if you haven't done so already
 - [Op](https://docs.dagster.io/guides/build/ops#inputs): a python function that doesn’t return anything, or only produces temporary results.
 - [Job](https://docs.dagster.io/guides/build/jobs#uses): a python function that runs Assets or Ops with some configuration
 - [Partition](https://docs.dagster.io/guides/build/partitions-and-backfills/partitioning-assets): a parameter to an Asset that allows parallel compute
-- [Run Launcher](https://docs.dagster.io/deployment/execution/run-launchers#custom-run-launchers): the python class that determines the Dagster run environment e.g. on your computer, in Docker, on Azure Batch, or on Azure Container App Job
-- [Executor](https://docs.dagster.io/guides/operate/run-executors#for-a-code-location): the python class that determines how steps (Ops, Assets) are executed in a Dagster run e.g. sequentially or in parallel in the Run Launcher environment, parallelized across Azure Batch tasks, or parallelized across Azure Container App Job executions
+- [Run Launcher](https://docs.dagster.io/deployment/execution/run-launchers#custom-run-launchers): the Python class that determines where the overall Dagster run starts, i.e. locally on your computer, in Docker, or in an Azure resource.
+- [Executor](https://docs.dagster.io/guides/operate/run-executors#for-a-code-location): the Python class that determines how the steps (Ops and Assets) run within the run launcher environment, such as in one process, in multiple processes, or as separate Azure tasks.
+- Code location: the workflow definitions and dependencies that Dagster loads. In production, a code location is deployed as a container image.
 - [Backfill](https://docs.dagster.io/guides/build/partitions-and-backfills/backfilling-data): Materializing multiple partitions of an Asset at once aka running a python function parallelized against a set of parameters
+
+### Execution model
+
+Dagster loads a code location, the run launcher starts a run, and the executor determines how the run's steps execute. The run launcher and executor are separate settings: changing the executor changes step execution, while changing the run launcher changes the environment that hosts the run.
+
+The following table summarizes the execution options supported by cfa-dagster:
+
+| Executor                           | Where steps run                       | Build image | Update code location                    |
+| ---------------------------------- | ------------------------------------- | ----------- | --------------------------------------- |
+| `in_process_executor`              | Local processes (simplest)            | No          | No                                      |
+| `multiprocess_executor`            | Separate local processes              | No          | No                                      |
+| `docker_executor`                  | In Docker containers                  | Yes         | No, unless the image is hosted remotely |
+| `azure_batch_executor`             | As Azure Batch tasks                  | Yes         | Only when deploying to production       |
+| `azure_container_app_job_executor` | As Azure Container App Job executions | Yes         | Only when deploying to production       |
+
+For the complete workflow for each environment, see the [execution and deployment guide](website/docs/getting-started/execution.md).
 
 ## Using Dagster in an Existing Repo
 
