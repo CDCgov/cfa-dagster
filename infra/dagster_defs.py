@@ -22,6 +22,7 @@ from cfa_dagster import (
     get_subscription_id,
     start_dev_env,
 )
+from cfa_dagster.cli import WATCHDOG_ENABLED_ENV
 
 # Start the Dagster UI and set necessary env vars
 start_dev_env(__name__)
@@ -261,7 +262,8 @@ def get_code_location_name(
         "code_location_name": dg.Out(str),
         "grpc_host": dg.Out(str),
         "grpc_port": dg.Out(int),
-    }
+    },
+    config_schema={"enable_watchdog": dg.Field(bool, default_value=False)},
 )
 def create_or_update_code_location_aca(
     context,
@@ -305,6 +307,11 @@ def create_or_update_code_location_aca(
     app_name = f"dcl-{code_location_name}"
     grpc_port = 4000
     deploy_date = datetime.now(timezone.utc).isoformat()
+    watchdog_env = (
+        [{"name": WATCHDOG_ENABLED_ENV, "value": "true"}]
+        if context.op_config["enable_watchdog"]
+        else []
+    )
     container_app_def = {
         "location": location,
         "identity": {
@@ -364,6 +371,7 @@ def create_or_update_code_location_aca(
                                 "name": "AZURE_CLIENT_ID",
                                 "value": managed_identity_client_id,
                             },
+                            *watchdog_env,
                         ],
                     }
                 ],

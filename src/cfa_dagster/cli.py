@@ -27,6 +27,7 @@ LOCAL_PORT = 4000
 DEFAULT_DEFS_FILE = "dagster_defs.py"
 DEFAULT_WORKSPACE_FILES = ("workspace.yaml", "workspace.yml")
 ALLOW_DEFAULT_DEFS_OVERRIDE_ENV = "CFA_DAGSTER_ALLOW_DEFAULT_DEFS_OVERRIDE"
+WATCHDOG_ENABLED_ENV = "CFA_DAGSTER_CODE_SERVER_WATCHDOG"
 TargetKind = Literal["python_file", "module", "workspace"]
 
 
@@ -473,6 +474,16 @@ def _run_cli(
                 log.warning("Failed to start hot-reloader", exc_info=True)
         elif plan.hot_reload_disabled_reason:
             log.warning(plan.hot_reload_disabled_reason)
+
+    if (
+        rest[:2] == ["code-server", "start"]
+        and os.getenv(WATCHDOG_ENABLED_ENV) == "true"
+    ):
+        from .code_server_watchdog import watch_code_server
+
+        with watch_code_server(port):
+            _invoke_cli(cli, env_prefix, args)
+        return
 
     _invoke_cli(cli, env_prefix, args)
 

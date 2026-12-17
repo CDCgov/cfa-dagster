@@ -1,0 +1,5 @@
+load_from:
+  - grpc_server:
+      host: code-location
+      port: 4000
+      location_name: watchdog-test
