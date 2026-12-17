@@ -2,10 +2,10 @@
 
 import logging
 import os
+from collections.abc import Callable
 from contextlib import contextmanager
 from threading import Event, Thread
 from time import monotonic
-from typing import Callable
 
 import grpc
 from dagster._core.instance.config import (

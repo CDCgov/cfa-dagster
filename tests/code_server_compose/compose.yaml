@@ -4,13 +4,24 @@ services:
     build:
       context: ../..
       dockerfile: tests/code_server_compose/Dockerfile
-    command: [cfa-dagster, code-server, start, -h, 0.0.0.0, -p, "4000", -f, dagster_defs.py]
+    command:
+      [
+        cfa-dagster,
+        code-server,
+        start,
+        -h,
+        0.0.0.0,
+        -p,
+        "4000",
+        -f,
+        dagster_defs.py,
+      ]
     environment:
       CFA_DAGSTER_CODE_SERVER_WATCHDOG: "true"
       # Avoid Azure lookups in the CLI wrapper. The fixture does not use a database.
       CFA_DG_PG_HOSTNAME: unused
       CFA_DG_PG_USERNAME: unused
-      CFA_DG_PG_PASSWORD: unused
+      CFA_DG_PG_PASSWORD: unused # pragma: allowlist secret
     restart: "no"
   webserver:
     image: cfa-dagster-watchdog-test

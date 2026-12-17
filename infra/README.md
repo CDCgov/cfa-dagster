@@ -27,6 +27,26 @@ Code locations are the source of Dagster workflows.
 
 Our code locations are currently deployed as small Azure Container Apps (ACA). Using ACA allows each location to have totally independent dependencies according to what is specified in the location's Dockerfile, while maintaining stable DNS names across restarts.
 
+### Watchdog alerts
+
+Use one pair of Azure Monitor alert rules per Log Analytics workspace. The rules cover all `dcl-*` Container Apps sending console logs to that workspace and evaluate each app separately.
+
+- **Log Analytics workspace resource ID:** In the Azure portal, open a `dcl-*` Container App and follow its **Container Apps Environment** link. Under **Monitoring → Logging options**, find the connected Log Analytics workspace. If the destination is **Azure Monitor**, check **Diagnostic settings** on the environment or app for the workspace receiving console logs. In that workspace, open **Overview → JSON View** and copy `id`, the full path containing `/providers/Microsoft.OperationalInsights/workspaces/`. The **Workspace ID** GUID is a different value.
+- **Action Group resource ID:** In the Azure portal, go to **Monitor → Alerts → Action groups** and open **KeyVaultExpiryAlertsAction** to see its resource ID in **JSON View**. The script builds this ID using the same subscription and resource group as the workspace.
+
+The script targets `EXT-EDAV-CFA-RESOURCE-LOGS-WORKSPACE-PRD` and its
+`ContainerAppConsoleLogs_CL` table and sends notifications to **KeyVaultExpiryAlertsAction**.
+It resolves the subscription using the signed-in Azure identity or
+`CFA_DAGSTER_AZURE_SUBSCRIPTION_ID` if set. From the repository root, preview
+the rules before applying them:
+
+```bash
+uv run --project infra infra/enable_code_server_watchdog_alerts.py --dry-run
+```
+
+A dry run may look up the subscription but does not create or update Azure
+resources. Remove `--dry-run` to apply the rules.
+
 ## The Database
 
 A database is required to store all the metadata Dagster uses to orchestrate and monitor runs.
