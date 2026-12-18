@@ -14,6 +14,7 @@ from click.exceptions import Abort, NoArgsIsHelpError
 from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
 
 from .azure_keyvault import KEY_VAULT_URL_CFA_PREDICT
+from .utils import is_production
 
 try:
     import tomllib
@@ -27,7 +28,6 @@ LOCAL_PORT = 4000
 DEFAULT_DEFS_FILE = "dagster_defs.py"
 DEFAULT_WORKSPACE_FILES = ("workspace.yaml", "workspace.yml")
 ALLOW_DEFAULT_DEFS_OVERRIDE_ENV = "CFA_DAGSTER_ALLOW_DEFAULT_DEFS_OVERRIDE"
-WATCHDOG_ENABLED_ENV = "CFA_DAGSTER_CODE_SERVER_WATCHDOG"
 TargetKind = Literal["python_file", "module", "workspace"]
 
 
@@ -475,10 +475,7 @@ def _run_cli(
         elif plan.hot_reload_disabled_reason:
             log.warning(plan.hot_reload_disabled_reason)
 
-    if (
-        rest[:2] == ["code-server", "start"]
-        and os.getenv(WATCHDOG_ENABLED_ENV) == "true"
-    ):
+    if rest[:2] == ["code-server", "start"] and is_production():
         from .code_server_watchdog import watch_code_server
 
         with watch_code_server(port):

@@ -17,7 +17,7 @@ services:
         dagster_defs.py,
       ]
     environment:
-      CFA_DAGSTER_CODE_SERVER_WATCHDOG: "true"
+      CFA_DAGSTER_ENV: prod
       # Avoid Azure lookups in the CLI wrapper. The fixture does not use a database.
       CFA_DG_PG_HOSTNAME: unused
       CFA_DG_PG_USERNAME: unused

@@ -842,6 +842,45 @@ def test_run_cli_appends_resolved_defs_file_for_code_server():
     assert args[-2:] == ["-f", "/tmp/fake_defs.py"]
 
 
+@pytest.mark.parametrize(
+    ("env", "watchdog_expected"),
+    [
+        ({"CFA_DAGSTER_ENV": "prod"}, True),
+        ({"CFA_DAGSTER_ENV": "prod", "DAGSTER_IS_DEV_CLI": "1"}, False),
+        ({}, False),
+    ],
+)
+def test_run_cli_starts_code_server_watchdog_only_in_production(
+    env, watchdog_expected
+):
+    with (
+        patch.dict(os.environ, env, clear=True),
+        patch("cfa_dagster.cli.set_env_vars"),
+        patch("cfa_dagster.cli.configure_dev_db"),
+        patch(
+            "cfa_dagster.code_server_watchdog.watch_code_server"
+        ) as watchdog,
+    ):
+        _run_cli(
+            Mock(),
+            "TEST",
+            argv=[
+                "prog",
+                "code-server",
+                "start",
+                "-p",
+                "4500",
+                "-f",
+                "defs.py",
+            ],
+        )
+
+    if watchdog_expected:
+        watchdog.assert_called_once_with(4500)
+    else:
+        watchdog.assert_not_called()
+
+
 def test_run_cli_replaces_default_defs_file_for_code_server_with_env():
     mock_cli = Mock()
     with (
