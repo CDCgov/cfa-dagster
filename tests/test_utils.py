@@ -843,15 +843,25 @@ def test_run_cli_appends_resolved_defs_file_for_code_server():
 
 
 @pytest.mark.parametrize(
-    ("env", "watchdog_expected"),
+    ("env", "host_args", "expected_call"),
     [
-        ({"CFA_DAGSTER_ENV": "prod"}, True),
-        ({"CFA_DAGSTER_ENV": "prod", "DAGSTER_IS_DEV_CLI": "1"}, False),
-        ({}, False),
+        ({"CFA_DAGSTER_ENV": "prod"}, [], ("127.0.0.1", 4000)),
+        (
+            {"CFA_DAGSTER_ENV": "prod"},
+            ["-h", "127.0.0.2", "--port=4500"],
+            ("127.0.0.2", 4500),
+        ),
+        (
+            {"CFA_DAGSTER_ENV": "prod"},
+            ["--host=::", "-p", "4500"],
+            ("::", 4500),
+        ),
+        ({"CFA_DAGSTER_ENV": "prod", "DAGSTER_IS_DEV_CLI": "1"}, [], None),
+        ({}, [], None),
     ],
 )
 def test_run_cli_starts_code_server_watchdog_only_in_production(
-    env, watchdog_expected
+    env, host_args, expected_call
 ):
     with (
         patch.dict(os.environ, env, clear=True),
@@ -861,24 +871,16 @@ def test_run_cli_starts_code_server_watchdog_only_in_production(
             "cfa_dagster.code_server_watchdog.watch_code_server"
         ) as watchdog,
     ):
-        _run_cli(
-            Mock(),
-            "TEST",
-            argv=[
-                "prog",
-                "code-server",
-                "start",
-                "-p",
-                "4500",
-                "-f",
-                "defs.py",
-            ],
-        )
+        cli = Mock()
+        argv = ["prog", "code-server", "start", *host_args, "-f", "defs.py"]
+        _run_cli(cli, "TEST", argv=argv)
 
-    if watchdog_expected:
-        watchdog.assert_called_once_with(4500)
-    else:
+    if host_args:
+        assert cli.call_args.kwargs["args"] == argv[1:]
+    if expected_call is None:
         watchdog.assert_not_called()
+    else:
+        watchdog.assert_called_once_with(*expected_call)
 
 
 def test_run_cli_replaces_default_defs_file_for_code_server_with_env():
