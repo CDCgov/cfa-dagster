@@ -65,9 +65,15 @@ class LogicAppEmailResource(ConfigurableResource):
             "Activity": activity,
             "ErrorMessage": error_message,
         }
-        response = requests.post(
-            self._get_endpoint_url(),
-            json=payload,
-            timeout=self.timeout_seconds,
-        )
-        response.raise_for_status()
+        endpoint_url = self._get_endpoint_url()
+        try:
+            response = requests.post(
+                endpoint_url,
+                json=payload,
+                timeout=self.timeout_seconds,
+            )
+            response.raise_for_status()
+        except requests.RequestException as exc:
+            raise RuntimeError(
+                f"Logic App email request failed ({type(exc).__name__})"
+            ) from None
