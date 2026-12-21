@@ -29,7 +29,7 @@ _AKS_EXECUTOR_CONFIG_SCHEMA = {
 _AKS_EXECUTOR_CONFIG_SCHEMA.update(
     {
         "cluster_name": Field(
-            StringSource, default_value="myAKSAutomaticCluster"
+            StringSource, default_value="cfa-private-aks-automatic"
         ),
         "job_namespace": Field(StringSource, default_value="dagster"),
         # "postgres_password_secret": Field(StringSource, is_required=False),

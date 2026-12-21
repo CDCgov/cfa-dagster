@@ -17,7 +17,7 @@ from kubernetes.client import BatchV1Api, Configuration, CoreV1Api
 from ..utils import get_subscription_id
 
 AZURE_RESOURCE_GROUP = (
-    "aks-auto-rg"  # TODO: remove this once the private cluster is deployed
+    "cfa-aks-private-rg"
 )
 
 
