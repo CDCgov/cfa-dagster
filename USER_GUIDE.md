@@ -30,3 +30,31 @@ Your `Dockerfile` must:
 - Sync Dagster's python dependencies and add them to the `PATH`
 
 If your repo already has a `pyproject.toml` it is recommended to add your Dagster dependencies there instead of directly in the `dagster_defs.py`. That will allow your python package manager (`uv`) to perform dependency resolution and detect any conflicts.
+
+### Sending email notifications
+
+`LogicAppEmailResource` sends notifications through an Azure Logic App. The
+Logic App URL is read from the `CFA-County-RT-Logic-App-Email-URL` secret in
+the configured CFA Key Vault by default.
+
+The resource is a generic notification sender; the calling Dagster code
+decides when to send a message. It can be used from failure hooks, asset
+checks, assets, ops, schedules, sensors, or other workflow code.
+
+```python
+import dagster as dg
+
+from cfa_dagster import LogicAppEmailResource
+
+email = LogicAppEmailResource(
+    default_recipients=["developer@cdc.gov"],
+    data_factory_name="my-data-factory",
+)
+
+defs = dg.Definitions(
+    resources={"logic_app_email": email},
+)
+```
+
+Call `send_notification` from an asset, op, or hook. Pass `recipients` to
+override the resource defaults for a particular notification.

@@ -7,7 +7,12 @@ from ..azure_keyvault import KEY_VAULT_URL_CFA_PREDICT, AzureKeyVaultResource
 
 
 class LogicAppEmailResource(ConfigurableResource):
-    """Send email notifications through an Azure Logic App HTTP endpoint."""
+    """Send generic email notifications through an Azure Logic App endpoint.
+
+    Callers decide when to notify; this resource can be used from failure
+    hooks, asset checks, assets, ops, schedules, sensors, or other Dagster
+    code.
+    """
 
     endpoint_secret_name: str = "CFA-County-RT-Logic-App-Email-URL"
     vault_url: str = KEY_VAULT_URL_CFA_PREDICT
