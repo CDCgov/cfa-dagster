@@ -46,8 +46,13 @@ class LogicAppEmailResource(ConfigurableResource):
         if not self.enabled:
             return
 
-        recipient_list = list(
+        recipient_source = (
             self.default_recipients if recipients is None else recipients
+        )
+        recipient_list = (
+            [recipient_source]
+            if isinstance(recipient_source, str)
+            else list(recipient_source)
         )
         if not recipient_list:
             raise ValueError("At least one email recipient is required")
