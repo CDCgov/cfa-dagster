@@ -13,6 +13,11 @@ It is highly recommended that you complete the Dagster quickstart [tutorial](htt
    - Click `Materialize selected` and watch for your run to start on the Asset sidebar
    - Click `View Logs` on the Asset sidebar to monitor progress (stdout & stderr available!)
 
+To test the Logic App email resource, set `DAGSTER_ALERT_EMAIL` to a safe test
+recipient before starting Dagster, then materialize `logic_app_email_test_asset`.
+The asset intentionally fails and sends a notification containing only the run
+ID, failed step, and Dagster run URL.
+
 ## Next Steps
 
 - Try materializing partitioned_r_asset
