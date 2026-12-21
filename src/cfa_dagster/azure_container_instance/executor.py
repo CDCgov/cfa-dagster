@@ -1,6 +1,5 @@
 import hashlib
 import logging
-import os
 import sys
 from collections.abc import Iterator
 from datetime import datetime, timezone
@@ -53,7 +52,11 @@ from cfa_dagster.profiling import (
     get_profile_asset_observation_env,
     wrap_command_for_profiling,
 )
-from cfa_dagster.utils import get_subscription_id, require_dagster_user
+from cfa_dagster.utils import (
+    get_subscription_id,
+    require_dagster_user,
+    with_required_env_vars,
+)
 
 log = logging.getLogger(__name__)
 ACI_START_TIMEOUT_SECONDS = 600
@@ -151,19 +154,7 @@ def azure_container_instance_executor(
     if max_concurrent is not None and max_concurrent > 5:
         raise ValueError("max_concurrent must be 5 or fewer")
 
-    # propagate user & dev env vars
-    require_dagster_user()
-    req_vars = [
-        "DAGSTER_USER",
-        "CFA_DAGSTER_ENV",
-        "DAGSTER_IS_DEV_CLI",
-        "CFA_DG_PG_HOSTNAME",
-        "CFA_DG_PG_USERNAME",
-        "CFA_DG_PG_PASSWORD",
-    ]
-    for env_var in req_vars:
-        if os.getenv(env_var) and env_var not in env_vars:
-            env_vars.append(env_var)
+    env_vars = with_required_env_vars(env_vars)
 
     if network and not networks:
         networks = [network]

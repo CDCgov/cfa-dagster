@@ -1,5 +1,4 @@
 import logging
-import os
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, cast
 
@@ -32,7 +31,7 @@ from cfa_dagster.profiling import (
     get_profile_asset_observation_env,
     wrap_command_for_profiling,
 )
-from cfa_dagster.utils import get_subscription_id, require_dagster_user
+from cfa_dagster.utils import get_subscription_id, with_required_env_vars
 
 from .utils import (
     CAJ_EXECUTOR_CONFIG_SCHEMA,
@@ -106,19 +105,7 @@ def azure_container_app_job_executor(
     )
     profiling = ProfilingConfig.from_config(config)
 
-    # propagate user & dev env vars
-    require_dagster_user()
-    req_vars = [
-        "DAGSTER_USER",
-        "CFA_DAGSTER_ENV",
-        "DAGSTER_IS_DEV_CLI",
-        "CFA_DG_PG_HOSTNAME",
-        "CFA_DG_PG_USERNAME",
-        "CFA_DG_PG_PASSWORD",
-    ]
-    for env_var in req_vars:
-        if os.getenv(env_var) and env_var not in env_vars:
-            env_vars.append(env_var)
+    env_vars = with_required_env_vars(env_vars)
 
     validate_docker_config(network, networks, container_kwargs)
 

@@ -1,5 +1,6 @@
 import logging
 import os
+from collections.abc import Sequence
 from datetime import datetime
 from urllib.parse import quote
 
@@ -27,6 +28,28 @@ def require_dagster_user() -> str:
     if not value:
         raise RuntimeError("DAGSTER_USER env var is required but not set. ")
     return value
+
+
+def with_required_env_vars(env_vars: Sequence[str] = ()) -> list[str]:
+    """Copy remote-worker env settings and append available required variables.
+
+    Bare names are resolved from the run process by the container backend.
+    Explicit NAME=value entries take precedence over automatic forwarding.
+    """
+    require_dagster_user()
+    result = list(env_vars)
+    configured_names = {entry.partition("=")[0] for entry in result}
+    for name in (
+        "DAGSTER_USER",
+        "CFA_DAGSTER_ENV",
+        "DAGSTER_IS_DEV_CLI",
+        "CFA_DG_PG_HOSTNAME",
+        "CFA_DG_PG_USERNAME",
+        "CFA_DG_PG_PASSWORD",
+    ):
+        if os.getenv(name) and name not in configured_names:
+            result.append(name)
+    return result
 
 
 def is_production() -> bool:

@@ -1,5 +1,3 @@
-import os
-
 import dagster._check as check
 from dagster import executor
 from dagster._annotations import beta
@@ -27,7 +25,7 @@ from cfa_dagster.profiling import (
     get_profile_asset_observation_env,
     wrap_command_for_profiling,
 )
-from cfa_dagster.utils import require_dagster_user
+from cfa_dagster.utils import with_required_env_vars
 
 
 class ProfiledDockerStepHandler(DockerStepHandler):
@@ -128,18 +126,7 @@ def docker_executor(init_context: InitExecutorContext) -> Executor:
     config = dict(init_context.executor_config or {})
     profiling = ProfilingConfig.from_config(config)
     env_vars = check.opt_list_elem(config, "env_vars", of_type=str)
-    require_dagster_user()
-    req_vars = [
-        "DAGSTER_USER",
-        "CFA_DAGSTER_ENV",
-        "DAGSTER_IS_DEV_CLI",
-        "CFA_DG_PG_HOSTNAME",
-        "CFA_DG_PG_USERNAME",
-        "CFA_DG_PG_PASSWORD",
-    ]
-    for env_var in req_vars:
-        if os.getenv(env_var) and env_var not in env_vars:
-            env_vars.append(env_var)
+    env_vars = with_required_env_vars(env_vars)
     config["env_vars"] = env_vars
 
     image = check.opt_str_elem(config, "image")

@@ -1,5 +1,4 @@
 import logging
-import os
 from copy import deepcopy
 
 import dagster._check as check
@@ -27,7 +26,6 @@ from ..azure_container_app_job import azure_container_app_job_executor
 from ..azure_container_instance import azure_container_instance_executor
 from ..docker import docker_executor
 from ..k8s.executor import k8s_job_executor
-from ..utils import require_dagster_user
 
 # using relative import to avoid circular dependency
 from .step_handler import RoutingStepHandler
@@ -53,30 +51,6 @@ def create_executor(
         raise RuntimeError(
             f"Invalid executor class specified: '{executor_class_name}'. "
         )
-
-    # default executors throw an error for env vars
-    if executor_class_name not in (
-        in_process_executor.__name__,
-        multiprocess_executor.__name__,
-    ):
-        env_vars = executor_config.get("env_vars", [])
-        log.debug(f"env_vars before req: '{env_vars}'")
-        # Need to check if env vars are present first or
-        # each run will append them again
-        require_dagster_user()
-        req_vars = [
-            "DAGSTER_USER",
-            "CFA_DAGSTER_ENV",
-            "DAGSTER_IS_DEV_CLI",
-            "CFA_DG_PG_HOSTNAME",
-            "CFA_DG_PG_USERNAME",
-            "CFA_DG_PG_PASSWORD",
-        ]
-        for env_var in req_vars:
-            if os.getenv(env_var) and env_var not in env_vars:
-                env_vars.append(env_var)
-        log.debug(f"env_vars after req: '{env_vars}'")
-        executor_config["env_vars"] = env_vars
 
     updated_context = init_context._replace(executor_config=executor_config)
     log.debug(

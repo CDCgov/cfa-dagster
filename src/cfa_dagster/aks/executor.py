@@ -4,25 +4,26 @@ from dagster import Field, StringSource, executor
 from dagster._core.definitions.executor_definition import (
     multiple_process_executor_requirements,
 )
+from dagster._core.execution.retries import RetryMode
+from dagster._core.execution.step_dependency_config import StepDependencyConfig
 from dagster._core.executor.init import InitExecutorContext
+from dagster._core.executor.step_delegating import StepDelegatingExecutor
+from dagster_k8s import k8s_job_executor
 from dagster_k8s.job import DagsterK8sJobConfig
 
-from ..k8s.executor import (
-    _K8S_EXECUTOR_CONFIG_SCHEMA,
-    K8sStepHandler,
-    _create_step_executor,
-    _get_k8s_container_context,
-)
+from ..utils import with_required_env_vars
 from .auth import AKSConnection
+from .step_handler import AKSStepHandler, _get_executor_container_context
 
 _AKS_EXECUTOR_CONFIG_SCHEMA = {
     key: value
-    for key, value in _K8S_EXECUTOR_CONFIG_SCHEMA.items()
+    for key, value in k8s_job_executor.config_schema.config_type.fields.items()
     if key
     not in {
         "load_incluster_config",
         "kubeconfig_file",
         "enable_owner_references",
+        "postgres_password_secret",
     }
 }
 _AKS_EXECUTOR_CONFIG_SCHEMA.update(
@@ -31,11 +32,7 @@ _AKS_EXECUTOR_CONFIG_SCHEMA.update(
             StringSource, default_value="myAKSAutomaticCluster"
         ),
         "job_namespace": Field(StringSource, default_value="dagster"),
-        "dagster_home": Field(
-            StringSource, default_value="/opt/dagster/dagster_home"
-        ),
-        "instance_config_map": Field(StringSource, is_required=False),
-        "postgres_password_secret": Field(StringSource, is_required=False),
+        # "postgres_password_secret": Field(StringSource, is_required=False),
     }
 )
 
@@ -47,48 +44,32 @@ _AKS_EXECUTOR_CONFIG_SCHEMA.update(
 )
 def aks_executor(init_context: InitExecutorContext):
     """Launch step jobs on an Entra-enabled AKS cluster from any reachable host."""
-    config = init_context.executor_config
+    config = dict(init_context.executor_config)
+    config["env_vars"] = with_required_env_vars(config.get("env_vars", []))
     connection = AKSConnection(cluster_name=config["cluster_name"])
     try:
-        instance_config_map = config.get("instance_config_map")
-        handler = K8sStepHandler(
-            image=config.get("job_image"),
-            container_context=_get_k8s_container_context(config),
-            load_incluster_config=False,
-            kubeconfig_file=None,
-            k8s_client_batch_api=connection.batch_api,
-            k8s_client_core_api=connection.core_api,
+        handler = AKSStepHandler(
+            connection=connection,
+            container_context=_get_executor_container_context(config),
             per_step_k8s_config=config.get("per_step_k8s_config", {}),
             job_config=DagsterK8sJobConfig(
                 job_image=config.get("job_image"),
-                dagster_home=config.get("dagster_home"),
-                instance_config_map=config.get("instance_config_map"),
-                postgres_password_secret=config.get(
-                    "postgres_password_secret"
-                ),
-                volumes=[
-                    {
-                        "name": "dagster-instance",
-                        "config_map": {"name": instance_config_map},
-                    }
-                ]
-                if instance_config_map
-                else [],
-                volume_mounts=[
-                    {
-                        "name": "dagster-instance",
-                        "mount_path": f"{config['dagster_home'].rstrip('/')}/dagster.yaml",
-                        "sub_path": "dagster.yaml",
-                        "read_only": True,
-                    }
-                ]
-                if instance_config_map
-                else [],
+                postgres_password_secret=None,
+                # postgres_password_secret=config.get(
+                #     "postgres_password_secret"
+                # ),
             ),
         )
-        # Keep the connection (and its temporary CA file) alive with the handler.
-        handler._aks_connection = connection
-        return _create_step_executor(handler, config)
+        return StepDelegatingExecutor(
+            handler,
+            retries=RetryMode.from_config(config["retries"]),
+            max_concurrent=config.get("max_concurrent"),
+            tag_concurrency_limits=config.get("tag_concurrency_limits", []),
+            should_verify_step=True,
+            step_dependency_config=StepDependencyConfig.from_config(
+                config.get("step_dependency_config")
+            ),
+        )
     except BaseException:
         connection.close()
         raise
