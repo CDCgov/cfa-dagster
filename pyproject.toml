@@ -32,6 +32,7 @@ dependencies = [
     "click",
     "azure-mgmt-containerinstance>=10.1.0",
     "azure-mgmt-msi>=7.1.0",
+    "requests~=2.32.0",
 ]
 
 

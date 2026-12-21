@@ -1,0 +1,63 @@
+from collections.abc import Sequence
+
+import requests
+from dagster import ConfigurableResource
+
+from ..azure_keyvault import KEY_VAULT_URL_CFA_PREDICT, AzureKeyVaultResource
+
+
+class LogicAppEmailResource(ConfigurableResource):
+    """Send email notifications through an Azure Logic App HTTP endpoint."""
+
+    endpoint_secret_name: str = "CFA-County-RT-Logic-App-Email-URL"
+    vault_url: str = KEY_VAULT_URL_CFA_PREDICT
+    default_recipients: list[str]
+    data_factory_name: str
+    subject_prefix: str = "Azure CFA Notification"
+    timeout_seconds: float = 30
+    enabled: bool = True
+
+    def _get_endpoint_url(self) -> str:
+        key_vault = AzureKeyVaultResource(vault_url=self.vault_url)
+        with key_vault.get_client() as secret_client:
+            endpoint_url = secret_client.get_secret(
+                self.endpoint_secret_name
+            ).value
+        if not endpoint_url:
+            raise ValueError(
+                f"Azure Key Vault secret {self.endpoint_secret_name!r} is empty"
+            )
+        return endpoint_url
+
+    def send_notification(
+        self,
+        *,
+        pipeline_name: str,
+        activity: str,
+        error_message: str,
+        recipients: Sequence[str] | None = None,
+    ) -> None:
+        """Send one notification, optionally overriding default recipients."""
+        if not self.enabled:
+            return
+
+        recipient_list = list(
+            self.default_recipients if recipients is None else recipients
+        )
+        if not recipient_list:
+            raise ValueError("At least one email recipient is required")
+
+        payload = {
+            "EmailTo": ";".join(recipient_list),
+            "Subject": f"{self.subject_prefix} : {pipeline_name} : {activity}",
+            "DataFactoryName": self.data_factory_name,
+            "PipelineName": pipeline_name,
+            "Activity": activity,
+            "ErrorMessage": error_message,
+        }
+        response = requests.post(
+            self._get_endpoint_url(),
+            json=payload,
+            timeout=self.timeout_seconds,
+        )
+        response.raise_for_status()
