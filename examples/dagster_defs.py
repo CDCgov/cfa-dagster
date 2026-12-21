@@ -22,6 +22,7 @@ from cfa_dagster import (
     ADLS2PickleIOManager,
     Executor,
     GraphDimension,
+    LogicAppEmailResource,
     azure_batch_executor,
     azure_container_app_job_executor,
     azure_container_instance_executor,
@@ -29,6 +30,7 @@ from cfa_dagster import (
     docker_executor,
     dynamic_executor,
     dynamic_graph_asset,
+    get_webserver_url,
     is_production,
     start_dev_env,
 )
@@ -41,6 +43,29 @@ user = os.getenv("DAGSTER_USER")
 IMAGE_REGISTRY = "cfaprdbatchcr"
 image_tag = "latest" if is_production() else user
 image = f"{IMAGE_REGISTRY}.azurecr.io/cfa-dagster:{image_tag}"
+
+# Set DAGSTER_ALERT_EMAIL to enable the live email example below. Leaving it
+# unset keeps the example safe to run without sending a notification.
+email_test_recipient = os.getenv("DAGSTER_ALERT_EMAIL")
+
+
+@dg.failure_hook(required_resource_keys={"logic_app_email"})
+def email_test_failure_hook(context: dg.HookContext) -> None:
+    """Send a safe failure summary for the live email-resource example."""
+    step_key = getattr(context, "step_key", None) or getattr(
+        context.op, "name", "unknown"
+    )
+    run_id = context.run_id
+    run_url = f"{get_webserver_url()}/runs/{run_id}"
+    context.resources.logic_app_email.send_notification(
+        pipeline_name=context.job_name,
+        activity=step_key,
+        error_message=(
+            f"Run ID: {run_id}\n"
+            f"Failed step: {step_key}\n"
+            f"Dagster run: {run_url}"
+        ),
+    )
 
 # ----------------
 # Execution Config - defines where your workflows run
@@ -133,6 +158,17 @@ azure_container_instance_execution_config = Executor.azure_container_instance(
 # ----------------
 # Assets - operations that produce tracked artifacts
 # ----------------
+
+
+@dg.asset(
+    description=(
+        "Intentionally fails to exercise LogicAppEmailResource. "
+        "Materialize it only when testing email delivery."
+    ),
+    hooks={email_test_failure_hook},
+)
+def logic_app_email_test_asset() -> None:
+    raise RuntimeError("Intentional failure for LogicAppEmailResource testing")
 
 
 @dg.asset(
@@ -253,6 +289,12 @@ defs = dg.Definitions(
             credential=AzureBlobStorageDefaultCredential(),
         ),
         "parallel_r_asset_config": ParallelRAssetConfig(),
+        "logic_app_email": LogicAppEmailResource(
+            default_recipients=(
+                [email_test_recipient] if email_test_recipient else []
+            ),
+            data_factory_name="cfa-dagster-examples",
+        ),
     },
     executor=dynamic_executor(
         # try switching to Azure compute after pushing your image
