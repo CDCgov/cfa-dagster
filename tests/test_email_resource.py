@@ -1,7 +1,9 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from azure.core.exceptions import AzureError
 import pytest
+import requests
 
 from cfa_dagster import LogicAppEmailResource
 
@@ -100,3 +102,62 @@ def test_disabled_resource_does_not_send():
         )
 
     post.assert_not_called()
+
+
+def test_key_vault_failure_does_not_expose_details():
+    resource = LogicAppEmailResource(
+        default_recipients=["developer@cdc.gov"],
+        data_factory_name="test-pipeline",
+    )
+
+    with patch(
+        "cfa_dagster.email.resources.AzureKeyVaultResource.get_client",
+        side_effect=AzureError(
+            "https://secret-vault.vault.azure.net/secrets/logic-app?sig=secret"
+        ),
+    ):
+        with pytest.raises(
+            RuntimeError,
+            match="Unable to retrieve the Logic App email endpoint from Azure Key Vault",
+        ) as exc_info:
+            resource.send_notification(
+                pipeline_name="pipeline",
+                activity="activity",
+                error_message="safe summary",
+            )
+
+    assert "secret-vault" not in str(exc_info.value)
+    assert "sig=secret" not in str(exc_info.value)
+
+
+def test_http_failure_does_not_expose_request_details():
+    resource = LogicAppEmailResource(
+        default_recipients=["developer@cdc.gov"],
+        data_factory_name="test-pipeline",
+    )
+
+    with (
+        patch(
+            "cfa_dagster.email.resources.AzureKeyVaultResource.get_client",
+            return_value=_key_vault_context(
+                "https://logic-app.example?sig=secret"
+            ),
+        ),
+        patch(
+            "cfa_dagster.email.resources.requests.post",
+            side_effect=requests.RequestException(
+                "POST https://logic-app.example?sig=secret failed"
+            ),
+        ),
+    ):
+        with pytest.raises(
+            RuntimeError, match="Logic App email request failed"
+        ) as exc_info:
+            resource.send_notification(
+                pipeline_name="pipeline",
+                activity="activity",
+                error_message="safe summary",
+            )
+
+    assert "logic-app.example" not in str(exc_info.value)
+    assert "sig=secret" not in str(exc_info.value)

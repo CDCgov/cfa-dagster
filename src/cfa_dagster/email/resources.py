@@ -1,6 +1,7 @@
 from collections.abc import Sequence
 
 import requests
+from azure.core.exceptions import AzureError
 from dagster import ConfigurableResource
 
 from ..azure_keyvault import KEY_VAULT_URL_CFA_PREDICT, AzureKeyVaultResource
@@ -24,10 +25,16 @@ class LogicAppEmailResource(ConfigurableResource):
 
     def _get_endpoint_url(self) -> str:
         key_vault = AzureKeyVaultResource(vault_url=self.vault_url)
-        with key_vault.get_client() as secret_client:
-            endpoint_url = secret_client.get_secret(
-                self.endpoint_secret_name
-            ).value
+        try:
+            with key_vault.get_client() as secret_client:
+                endpoint_url = secret_client.get_secret(
+                    self.endpoint_secret_name
+                ).value
+        except AzureError:
+            raise RuntimeError(
+                "Unable to retrieve the Logic App email endpoint from "
+                "Azure Key Vault"
+            ) from None
         if not endpoint_url:
             raise ValueError(
                 f"Azure Key Vault secret {self.endpoint_secret_name!r} is empty"
