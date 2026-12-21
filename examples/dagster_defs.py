@@ -67,6 +67,7 @@ def email_test_failure_hook(context: dg.HookContext) -> None:
         ),
     )
 
+
 # ----------------
 # Execution Config - defines where your workflows run
 # ----------------

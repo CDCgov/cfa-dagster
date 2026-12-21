@@ -110,21 +110,23 @@ def test_key_vault_failure_does_not_expose_details():
         data_factory_name="test-pipeline",
     )
 
-    with patch(
-        "cfa_dagster.email.resources.AzureKeyVaultResource.get_client",
-        side_effect=AzureError(
-            "https://secret-vault.vault.azure.net/secrets/logic-app?sig=secret"
+    with (
+        patch(
+            "cfa_dagster.email.resources.AzureKeyVaultResource.get_client",
+            side_effect=AzureError(
+                "https://secret-vault.vault.azure.net/secrets/logic-app?sig=secret"
+            ),
         ),
-    ):
-        with pytest.raises(
+        pytest.raises(
             RuntimeError,
             match="Unable to retrieve the Logic App email endpoint from Azure Key Vault",
-        ) as exc_info:
-            resource.send_notification(
-                pipeline_name="pipeline",
-                activity="activity",
-                error_message="safe summary",
-            )
+        ) as exc_info,
+    ):
+        resource.send_notification(
+            pipeline_name="pipeline",
+            activity="activity",
+            error_message="safe summary",
+        )
 
     assert "secret-vault" not in str(exc_info.value)
     assert "sig=secret" not in str(exc_info.value)
@@ -149,15 +151,15 @@ def test_http_failure_does_not_expose_request_details():
                 "POST https://logic-app.example?sig=secret failed"
             ),
         ),
-    ):
-        with pytest.raises(
+        pytest.raises(
             RuntimeError, match="Logic App email request failed"
-        ) as exc_info:
-            resource.send_notification(
-                pipeline_name="pipeline",
-                activity="activity",
-                error_message="safe summary",
-            )
+        ) as exc_info,
+    ):
+        resource.send_notification(
+            pipeline_name="pipeline",
+            activity="activity",
+            error_message="safe summary",
+        )
 
     assert "logic-app.example" not in str(exc_info.value)
     assert "sig=secret" not in str(exc_info.value)
