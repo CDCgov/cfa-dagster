@@ -14,6 +14,7 @@ from click.exceptions import Abort, NoArgsIsHelpError
 from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
 
 from .azure_keyvault import KEY_VAULT_URL_CFA_PREDICT
+from .utils import is_production
 
 try:
     import tomllib
@@ -225,7 +226,11 @@ class _CliTargetPlan:
 
 
 def _get_flag_value(args: list[str], *flags: str) -> str | None:
-    for i, arg in enumerate(args):
+    for i in reversed(range(len(args))):
+        arg = args[i]
+        flag, separator, value = arg.partition("=")
+        if flag in flags and separator and flag.startswith("--"):
+            return value
         if arg in flags and i + 1 < len(args):
             return args[i + 1]
     return None
@@ -234,9 +239,9 @@ def _get_flag_value(args: list[str], *flags: str) -> str | None:
 def _add_host_port(args: list[str]) -> list[str]:
     """Add default host/port args if not already present."""
     extra = []
-    if "-h" not in args and "--host" not in args:
+    if _get_flag_value(args, "-h", "--host") is None:
         extra += ["-h", LOCAL_HOSTNAME]
-    if "-p" not in args and "--port" not in args:
+    if _get_flag_value(args, "-p", "--port") is None:
         extra += ["-p", str(LOCAL_PORT)]
     return [*args, *extra]
 
@@ -473,6 +478,13 @@ def _run_cli(
                 log.warning("Failed to start hot-reloader", exc_info=True)
         elif plan.hot_reload_disabled_reason:
             log.warning(plan.hot_reload_disabled_reason)
+
+    if rest[:2] == ["code-server", "start"] and is_production():
+        from .code_server_watchdog import watch_code_server
+
+        with watch_code_server(host, port):
+            _invoke_cli(cli, env_prefix, args)
+        return
 
     _invoke_cli(cli, env_prefix, args)
 

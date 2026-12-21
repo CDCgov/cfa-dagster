@@ -1,0 +1,9 @@
+**
+!pyproject.toml
+!README.md
+!src/
+!src/**
+!tests/
+!tests/code_server_compose/
+!tests/code_server_compose/dagster_defs.py
+!tests/code_server_compose/workspace.yaml
