@@ -1,9 +1,9 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from azure.core.exceptions import AzureError
 import pytest
 import requests
+from azure.core.exceptions import AzureError
 
 from cfa_dagster import LogicAppEmailResource
 
