@@ -41,7 +41,7 @@ It resolves the subscription using the signed-in Azure identity or
 the rules before applying them:
 
 ```bash
-uv run --project infra infra/enable_code_server_watchdog_alerts.py --dry-run
+uv run --project infra scripts/enable_code_server_watchdog_alerts.py --dry-run
 ```
 
 A dry run may look up the subscription but does not create or update Azure

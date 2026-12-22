@@ -1,6 +1,6 @@
 [project]
 name = "cfa-dagster"
-version = "1.7.5"
+version = "1.7.6"
 description = "CFA libraries for Dagster"
 readme = "README.md"
 authors = [
