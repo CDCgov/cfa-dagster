@@ -5,6 +5,7 @@ import pytest
 from dagster import (
     DagsterInvalidConfigError,
     DagsterInvariantViolationError,
+    DagsterRun,
     in_process_executor,
     multiprocess_executor,
 )
@@ -20,6 +21,7 @@ from cfa_dagster import (
     azure_container_instance_executor,
     docker_executor,
 )
+from cfa_dagster.aks import aks_executor
 from cfa_dagster.azure_container_app_job.launcher import (
     AzureContainerAppJobRunLauncher,
 )
@@ -32,8 +34,16 @@ from cfa_dagster.execution.executor import (
     create_executor,
     dynamic_executor,
 )
-from cfa_dagster.execution.utils import ExecutionConfig, SelectorConfig
-from cfa_dagster.profiling import PROFILER_SOURCE_ENV, PROFILER_SOURCE_PSUTIL
+from cfa_dagster.execution.utils import (
+    ExecutionConfig,
+    SelectorConfig,
+    get_dynamic_executor_config_schema,
+)
+from cfa_dagster.profiling import (
+    PROFILER_ASSET_KEY_ENV,
+    PROFILER_SOURCE_ENV,
+    PROFILER_SOURCE_PSUTIL,
+)
 
 
 @pytest.fixture
@@ -46,6 +56,88 @@ def mock_init_context():
         executor_config=kwargs.get("executor_config", {})
     )
     return context
+
+
+@pytest.mark.parametrize("profiling_enabled", [False, True])
+def test_aks_executor_launches_steps_with_optional_profiling(
+    monkeypatch, profiling_enabled
+):
+    monkeypatch.setenv("DAGSTER_USER", "test-user")
+    config = {
+        "job_image": "test-image",
+        "job_namespace": "test-namespace",
+        "step_k8s_config": {
+            "container_config": {"command": ["/image-entrypoint"]}
+        },
+    }
+    if profiling_enabled:
+        config["profiling"] = {"enabled": True, "sample_interval_seconds": 2.0}
+    schema = get_dynamic_executor_config_schema(use_full_schema=True)
+    result = process_config(
+        schema["executor"].config_type, {"aks_executor": config}
+    )
+    assert result.success, result.errors
+
+    step_args = ["dagster", "api", "execute_step"]
+    step_payload_env = "DAGSTER_COMPRESSED_EXECUTE_STEP_ARGS"
+    execute_step_args = Mock(
+        step_keys_to_execute=["my_step"], run_id="test-run", known_state=None
+    )
+    execute_step_args.get_command_args.return_value = step_args
+    execute_step_args.get_command_env.return_value = [
+        {"name": step_payload_env, "value": "dagster-step-payload"}
+    ]
+    step_context = Mock()
+    step_context.step.op_name = "my_step"
+    handler_context = Mock(
+        execute_step_args=execute_step_args,
+        step_tags={"my_step": {}},
+        dagster_run=DagsterRun(job_name="test-job", run_id="test-run"),
+    )
+    handler_context.get_step_context.return_value = step_context
+    with (
+        patch("cfa_dagster.aks.executor.AKSConnection") as connection,
+        patch(
+            "cfa_dagster.aks.step_handler.get_profile_asset_observation_env",
+            return_value={PROFILER_ASSET_KEY_ENV: "my_asset"},
+        ),
+        patch("dagster_k8s.executor.DagsterEvent.step_worker_starting"),
+    ):
+        executor = aks_executor.executor_creation_fn(
+            Mock(executor_config=result.value["aks_executor"])
+        )
+        list(executor._step_handler.launch_step(handler_context))
+
+    create_job = connection.return_value.batch_api.create_namespaced_job
+    create_job.assert_called_once()
+    assert create_job.call_args.kwargs["namespace"] == "test-namespace"
+    pod = create_job.call_args.kwargs["body"].spec.template
+    assert pod.metadata.labels["azure.workload.identity/use"] == "true"
+    worker = pod.spec.containers[0]
+    assert worker.command == ["/image-entrypoint"]
+    assert worker.image == "test-image"
+    env = {item.name: item.value for item in worker.env}
+    assert env[step_payload_env] == "dagster-step-payload"
+    execute_step_args.get_command_args.assert_called_once_with(
+        skip_serialized_namedtuple=True
+    )
+    if profiling_enabled:
+        assert worker.args == [
+            "python",
+            "-m",
+            "cfa_dagster.profile_step",
+            "--sample-interval-seconds",
+            "2.0",
+            "--track-step-status",
+            "--",
+            *step_args,
+        ]
+        assert env[PROFILER_SOURCE_ENV] == PROFILER_SOURCE_PSUTIL
+        assert env[PROFILER_ASSET_KEY_ENV] == "my_asset"
+    else:
+        assert worker.args == step_args
+        assert PROFILER_SOURCE_ENV not in env
+        assert PROFILER_ASSET_KEY_ENV not in env
 
 
 @pytest.fixture

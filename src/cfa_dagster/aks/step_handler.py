@@ -1,7 +1,13 @@
 """Launcher-independent configuration for Dagster's Kubernetes step handler."""
 
+import logging
+import time
+
 from dagster._core.executor.step_delegating import StepHandlerContext
-from dagster_k8s.client import DagsterKubernetesClient
+from dagster_k8s.client import (
+    DEFAULT_WAIT_BETWEEN_ATTEMPTS,
+    DagsterKubernetesClient,
+)
 from dagster_k8s.container_context import K8sContainerContext
 from dagster_k8s.executor import K8sStepHandler
 from dagster_k8s.job import (
@@ -9,7 +15,16 @@ from dagster_k8s.job import (
     UserDefinedDagsterK8sConfig,
     get_user_defined_k8s_config,
 )
+from kubernetes.client import V1Job
 
+from ..profiling import (
+    PROFILER_ASSET_KEY_ENV,
+    PROFILER_SOURCE_ENV,
+    PROFILER_SOURCE_PSUTIL,
+    ProfilingConfig,
+    get_profile_asset_observation_env,
+    wrap_command_for_profiling,
+)
 from .auth import AKSConnection
 
 
@@ -54,12 +69,47 @@ class _AKSContainerContext(K8sContainerContext):
         )
 
 
+class _ProfiledAKSKubernetesClient(DagsterKubernetesClient):
+    def __init__(self, connection: AKSConnection, profiling: ProfilingConfig):
+        super().__init__(
+            batch_api=connection.batch_api,
+            core_api=connection.core_api,
+            logger=logging.info,
+            sleeper=time.sleep,
+            timer=time.time,
+        )
+        self._profiling = profiling
+
+    def create_namespaced_job_with_retries(
+        self,
+        body: V1Job,
+        namespace: str,
+        wait_time_between_attempts: float = DEFAULT_WAIT_BETWEEN_ATTEMPTS,
+    ) -> None:
+        if self._profiling.enabled:
+            # Dagster puts the step worker before any user-defined sidecars.
+            container = body.spec.template.spec.containers[0]
+            container.args = wrap_command_for_profiling(
+                list(container.args),
+                self._profiling,
+                track_step_status=any(
+                    env.name == PROFILER_ASSET_KEY_ENV and env.value
+                    for env in container.env
+                ),
+            )
+        super().create_namespaced_job_with_retries(
+            body=body,
+            namespace=namespace,
+            wait_time_between_attempts=wait_time_between_attempts,
+        )
+
+
 class AKSStepHandler(K8sStepHandler):
     """Reuse Dagster's job lifecycle with Azure-authenticated Kubernetes clients.
 
     Upstream currently loads kubeconfig even with client overrides and obtains
-    job configuration from K8sRunLauncher. Only those integration points are
-    adapted here. Launch, health, termination, and retry naming are inherited.
+    job configuration from K8sRunLauncher. The adapted job client can also
+    wrap the step command for profiling before submitting it.
     """
 
     def __init__(
@@ -68,6 +118,7 @@ class AKSStepHandler(K8sStepHandler):
         container_context: K8sContainerContext,
         job_config: DagsterK8sJobConfig,
         per_step_k8s_config: dict,
+        profiling: ProfilingConfig | None = None,
     ):
         # Do not call the upstream constructor: it unconditionally loads auth
         # into Kubernetes' global configuration. Initialize its fields using
@@ -79,9 +130,9 @@ class AKSStepHandler(K8sStepHandler):
         self._per_step_k8s_config = per_step_k8s_config
         self._kubeconfig_file = None
         self._enable_owner_references = False
-        self._api_client = DagsterKubernetesClient.production_client(
-            batch_api_override=connection.batch_api,
-            core_api_override=connection.core_api,
+        self._profiling = profiling or ProfilingConfig()
+        self._api_client = _ProfiledAKSKubernetesClient(
+            connection, self._profiling
         )
 
     def _get_container_context(
@@ -96,7 +147,8 @@ class AKSStepHandler(K8sStepHandler):
         step_config = get_user_defined_k8s_config(
             step_handler_context.step_tags[step_key]
         )
-        op_name = step_handler_context.get_step_context(step_key).step.op_name
+        step_context = step_handler_context.get_step_context(step_key)
+        op_name = step_context.step.op_name
         op_config = UserDefinedDagsterK8sConfig.from_dict(
             self._per_step_k8s_config.get(op_name, {})
         )
@@ -108,4 +160,21 @@ class AKSStepHandler(K8sStepHandler):
         context = context.merge(
             K8sContainerContext(labels={"azure.workload.identity/use": "true"})
         )
+        if self._profiling.enabled:
+            profile_env = {
+                PROFILER_SOURCE_ENV: PROFILER_SOURCE_PSUTIL,
+                **get_profile_asset_observation_env(step_context),
+            }
+            context = context.merge(
+                K8sContainerContext(
+                    run_k8s_config=UserDefinedDagsterK8sConfig(
+                        container_config={
+                            "env": [
+                                {"name": name, "value": value}
+                                for name, value in profile_env.items()
+                            ]
+                        }
+                    )
+                )
+            )
         return _AKSContainerContext(context, self._job_config)

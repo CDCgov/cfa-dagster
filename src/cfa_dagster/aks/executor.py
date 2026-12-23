@@ -11,6 +11,7 @@ from dagster._core.executor.step_delegating import StepDelegatingExecutor
 from dagster_k8s import k8s_job_executor
 from dagster_k8s.job import DagsterK8sJobConfig
 
+from ..profiling import PROFILING_CONFIG_SCHEMA, ProfilingConfig
 from ..utils import with_required_env_vars
 from .auth import AKSConnection
 from .step_handler import AKSStepHandler, _get_executor_container_context
@@ -28,6 +29,7 @@ _AKS_EXECUTOR_CONFIG_SCHEMA = {
 }
 _AKS_EXECUTOR_CONFIG_SCHEMA.update(
     {
+        **PROFILING_CONFIG_SCHEMA,
         "cluster_name": Field(
             StringSource, default_value="cfa-private-aks-automatic"
         ),
@@ -46,12 +48,14 @@ def aks_executor(init_context: InitExecutorContext):
     """Launch step jobs on an Entra-enabled AKS cluster from any reachable host."""
     config = dict(init_context.executor_config)
     config["env_vars"] = with_required_env_vars(config.get("env_vars", []))
+    profiling = ProfilingConfig.from_config(config)
     connection = AKSConnection(cluster_name=config["cluster_name"])
     try:
         handler = AKSStepHandler(
             connection=connection,
             container_context=_get_executor_container_context(config),
             per_step_k8s_config=config.get("per_step_k8s_config", {}),
+            profiling=profiling,
             job_config=DagsterK8sJobConfig(
                 job_image=config.get("job_image"),
                 postgres_password_secret=None,
