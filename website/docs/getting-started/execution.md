@@ -18,8 +18,9 @@ For example, a code location can be loaded by a local Dagster server, launched i
 | `docker_executor`                  | In Docker containers                  | Yes         | No, unless the image is hosted remotely |
 | `azure_batch_executor`             | As Azure Batch tasks                  | Yes         | Only when deploying to production       |
 | `azure_container_app_job_executor` | As Azure Container App Job executions | Yes         | Only when deploying to production       |
+| `azure_container_instance_executor` | As Azure Container Instances         | Yes         | Only when deploying to production       |
 
-Use `in_process_executor` for the simplest local testing. Use `multiprocess_executor` when you need local parallel execution. Use `docker_executor` to test execution in containers on a developer machine. Use Azure Batch or Azure Container App Jobs when you need to test the corresponding cloud execution environment.
+Use `in_process_executor` for the simplest local testing. Use `multiprocess_executor` when you need local parallel execution. Use `docker_executor` to test execution in containers on a developer machine. Use Azure Batch, Azure Container App Jobs, or Azure Container Instances when you need to test the corresponding cloud execution environment.
 
 The example definitions include configurations for each supported executor in [`examples/dagster_defs.py`](https://github.com/CDCgov/cfa-dagster/blob/main/examples/dagster_defs.py).
 
