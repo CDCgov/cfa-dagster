@@ -37,7 +37,7 @@ When using Azure Batch or Azure Container App Jobs from a VAP-hosted development
 
 ### Production
 
-Production code locations run from container images on the central Dagster server. After changing the workflow or its dependencies:
+Production code locations run from container images deployed to Azure Container Apps and are managed through the central Dagster server. After changing the workflow or its dependencies:
 
 1. Build the image.
 2. Push the image to ACR or GHCR.
