@@ -26,6 +26,7 @@ from .dynamic_graph import (
     GraphDimensionExclusion,
     dynamic_graph_asset,
 )
+from .email import LogicAppEmailResource
 from .execution import (
     CFAQueuedRunCoordinator,
     DynamicRunLauncher,

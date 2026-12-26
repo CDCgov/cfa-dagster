@@ -5,7 +5,7 @@ import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Literal
 
 import psycopg2
 from azure.identity import DefaultAzureCredential
@@ -14,6 +14,7 @@ from click.exceptions import Abort, NoArgsIsHelpError
 from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
 
 from .azure_keyvault import KEY_VAULT_URL_CFA_PREDICT
+from .utils import is_production
 
 try:
     import tomllib
@@ -99,7 +100,7 @@ def set_env_vars():
         os.environ["DAGSTER_HOME"] = dagster_home
 
 
-def find_pyproject_toml(start_dir: Path) -> Optional[Path]:
+def find_pyproject_toml(start_dir: Path) -> Path | None:
     for parent in [start_dir, *start_dir.parents]:
         candidate = parent / "pyproject.toml"
         if candidate.is_file():
@@ -108,7 +109,7 @@ def find_pyproject_toml(start_dir: Path) -> Optional[Path]:
 
 
 def get_dg_project_config(
-    start_dir: Optional[Path] = None,
+    start_dir: Path | None = None,
 ) -> tuple[Path, dict] | None:
     pyproj = find_pyproject_toml(start_dir or Path.cwd())
     if not pyproj:
@@ -161,7 +162,7 @@ def resolve_project_module_path(
     if not spec:
         return None
     if spec.submodule_search_locations:
-        return Path(list(spec.submodule_search_locations)[0]).resolve()
+        return Path(next(iter(spec.submodule_search_locations))).resolve()
     if spec.origin:
         origin = Path(spec.origin)
         if origin.is_file():
@@ -170,8 +171,8 @@ def resolve_project_module_path(
 
 
 def get_defs_target(
-    start_dir: Optional[Path] = None,
-) -> Optional[str]:
+    start_dir: Path | None = None,
+) -> str | None:
     """Resolve a [tool.dg] definitions module to a relative Python file."""
     config = get_dg_project_config(start_dir)
     if not config:
@@ -225,7 +226,11 @@ class _CliTargetPlan:
 
 
 def _get_flag_value(args: list[str], *flags: str) -> str | None:
-    for i, arg in enumerate(args):
+    for i in reversed(range(len(args))):
+        arg = args[i]
+        flag, separator, value = arg.partition("=")
+        if flag in flags and separator and flag.startswith("--"):
+            return value
         if arg in flags and i + 1 < len(args):
             return args[i + 1]
     return None
@@ -234,9 +239,9 @@ def _get_flag_value(args: list[str], *flags: str) -> str | None:
 def _add_host_port(args: list[str]) -> list[str]:
     """Add default host/port args if not already present."""
     extra = []
-    if "-h" not in args and "--host" not in args:
+    if _get_flag_value(args, "-h", "--host") is None:
         extra += ["-h", LOCAL_HOSTNAME]
-    if "-p" not in args and "--port" not in args:
+    if _get_flag_value(args, "-p", "--port") is None:
         extra += ["-p", str(LOCAL_PORT)]
     return [*args, *extra]
 
@@ -474,6 +479,13 @@ def _run_cli(
         elif plan.hot_reload_disabled_reason:
             log.warning(plan.hot_reload_disabled_reason)
 
+    if rest[:2] == ["code-server", "start"] and is_production():
+        from .code_server_watchdog import watch_code_server
+
+        with watch_code_server(host, port):
+            _invoke_cli(cli, env_prefix, args)
+        return
+
     _invoke_cli(cli, env_prefix, args)
 
 
@@ -513,7 +525,7 @@ def run_dagster():
 
 
 def run_dg(
-    argv: Optional[list[str]] | None = None,
+    argv: list[str] | None = None,
 ):
     """Wrapper for the `dg` cli."""
     from dagster_dg_cli.cli import ENV_PREFIX, cli
