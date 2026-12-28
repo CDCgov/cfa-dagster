@@ -345,6 +345,7 @@ def dynamic_graph_asset(
     ins: dict[str, dg.In] | None = None,
     io_manager_key: str | None = None,
     retry_policy: dg.RetryPolicy | None = None,
+    op_tags: Mapping[str, Any] | None = None,
     output_mode: Literal["first", "all"] = "all",
     **graph_asset_kwargs: Unpack[GraphAssetKwargs],
 ) -> dg.AssetsDefinition | Callable[[Callable[..., Any]], dg.AssetsDefinition]:
@@ -411,7 +412,16 @@ def dynamic_graph_asset(
             for storing the output of the op as an asset, and for loading it in downstream ops
             (default: "io_manager").
         tags (Optional[Mapping[str, str]]): Tags for filtering and organizing. These tags are not
-            attached to runs of the asset.
+            attached to runs or compute ops of the asset and are passed through
+            unchanged to ``dagster.graph_asset``.
+        op_tags (Optional[Mapping[str, Any]]): Tags for the generated compute op,
+            applied to every mapped compute step. Passed directly to ``dagster.op``,
+            including tags such as ``dagster-k8s/config``. Use
+            ``op_tags=execution_config.to_run_tags()`` to select an executor with
+            ``dynamic_executor``; execution configuration is validated at runtime.
+            Internal config and output ops retain their in-process execution tags.
+            Without an execution op tag, compute steps use the run's executor tag
+            or the configured executor default.
         owners (Optional[Sequence[str]]): A list of strings representing owners of the asset. Each
             string can be a user's email address, or a team name prefixed with `team:`,
             e.g. `team:finops`.
@@ -732,6 +742,7 @@ def dynamic_graph_asset(
             # set resources based on decorated fn signature, explicit decorator param, and internal io manager
             required_resource_keys=required_resource_keys,
             retry_policy=retry_policy,
+            tags=op_tags,
             config_schema=config_cls.to_config_schema()
             if config_cls
             else None,
