@@ -499,7 +499,7 @@ class AzureBatchStepHandler(StepHandler):
         task = batch_models.BatchTaskCreateOptions(
             id=task_id,
             # command_line=command,
-            command_line=command+" "+error_trigger_test,
+            command_line=command + " " + error_trigger_test,
             container_settings=container_settings,
             environment_settings=[
                 {"name": k, "value": v} for k, v in env_vars.items()
