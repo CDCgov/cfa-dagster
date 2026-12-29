@@ -450,11 +450,8 @@ class AzureBatchStepHandler(StepHandler):
             skip_serialized_namedtuple=False
         )
 
-        error_trigger_test = (
-            "&& echo " + 999999 * "x"
-        )  # make sure this will break every time.
         raw_command = wrap_command_for_profiling(
-            command=[raw_command_args, error_trigger_test],
+            command=raw_command_args,
             profiling=self._profiling,
             track_step_status=bool(asset_observation_env),
         )
@@ -496,10 +493,13 @@ class AzureBatchStepHandler(StepHandler):
             )
         )
         task_id = self._get_task_id(step_handler_context)
-
+        error_trigger_test = (
+            "&& echo " + 999999 * "x"
+        )  # make sure this will break every time.
         task = batch_models.BatchTaskCreateOptions(
             id=task_id,
-            command_line=command,
+            # command_line=command,
+            command_line=command+" "+error_trigger_test,
             container_settings=container_settings,
             environment_settings=[
                 {"name": k, "value": v} for k, v in env_vars.items()
