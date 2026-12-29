@@ -446,12 +446,14 @@ class AzureBatchStepHandler(StepHandler):
         )
         # Skipping the serialized namedtuple prevents commandLine space errors
         raw_command_args = execute_step_args.get_command_args(
-            skip_serialized_namedtuple=True
+            # skip_serialized_namedtuple=True
+            skip_serialized_namedtuple=False
         )
 
+        error_trigger_test="&& echo "+999999*"x" # make sure this will break every time.
         raw_command = wrap_command_for_profiling(
-            raw_command_args,
-            self._profiling,
+            command=[raw_command_args,error_trigger_test],
+            profiling=self._profiling,
             track_step_status=bool(asset_observation_env),
         )
         # Prepares the command for shells
@@ -547,6 +549,10 @@ class AzureBatchStepHandler(StepHandler):
             )
 
         except Exception as err:
+            # err is equivalent to sys.exc_info()[1] # 
+            # https://www.tutorialspoint.com/python/python_sys_exc_info_method.htm
+            # https://python.readthedocs.io/fr/stable/library/sys.html#sys.exc_info
+
             error_info = serializable_error_info_from_exc_info(sys.exc_info())
             yield DagsterEvent.step_failure_event(
                 step_handler_context.get_step_context(step_key),
