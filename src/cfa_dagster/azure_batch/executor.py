@@ -450,9 +450,11 @@ class AzureBatchStepHandler(StepHandler):
             skip_serialized_namedtuple=False
         )
 
-        error_trigger_test="&& echo "+999999*"x" # make sure this will break every time.
+        error_trigger_test = (
+            "&& echo " + 999999 * "x"
+        )  # make sure this will break every time.
         raw_command = wrap_command_for_profiling(
-            command=[raw_command_args,error_trigger_test],
+            command=[raw_command_args, error_trigger_test],
             profiling=self._profiling,
             track_step_status=bool(asset_observation_env),
         )
@@ -549,7 +551,7 @@ class AzureBatchStepHandler(StepHandler):
             )
 
         except Exception as err:
-            # err is equivalent to sys.exc_info()[1] # 
+            # err is equivalent to sys.exc_info()[1] #
             # https://www.tutorialspoint.com/python/python_sys_exc_info_method.htm
             # https://python.readthedocs.io/fr/stable/library/sys.html#sys.exc_info
 
