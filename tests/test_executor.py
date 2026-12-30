@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 import pytest
 from azure.core.exceptions import HttpResponseError, ResourceNotFoundError
 from dagster import (
+    DagsterEventType,
     DagsterInvalidConfigError,
     DagsterInvariantViolationError,
     in_process_executor,
@@ -12,8 +13,13 @@ from dagster import (
 )
 from dagster._check import CheckError
 from dagster._config import process_config
-from dagster._core.execution.context.system import PlanOrchestrationContext
+from dagster._core.execution.context.system import (
+    IStepContext,
+    PlanOrchestrationContext,
+)
+from dagster._core.execution.plan.handle import StepHandle
 from dagster._core.execution.plan.plan import ExecutionPlan
+from dagster._core.execution.plan.step import ExecutionStep
 from dagster._core.executor.init import InitExecutorContext
 from dagster_docker.container_context import DockerContainerContext
 
@@ -432,49 +438,83 @@ def test_azure_container_instance_step_handler_wraps_command_and_env():
     assert env["EXISTING"] == "value"
 
 
-@pytest.mark.parametrize("include_password", [False, True])
-def test_azure_batch_launch_redacts_password_in_metadata_only(
-    include_password,
-):
-    env_vars = ["VISIBLE=value"]
-    if include_password:
-        env_vars.append("CFA_DG_PG_PASSWORD=test-password")
+@pytest.fixture
+def azure_batch_step():
     handler = AzureBatchStepHandler.__new__(AzureBatchStepHandler)
     handler._batch_client = Mock()
     handler._batch_client.create_task.return_value = 201
+    handler._batch_client.terminate_task.return_value = 204
     handler._pool_id = "pool-id"
     handler._subscription_id = "subscription-id"
     handler._profiling = Mock(enabled=False)
     handler._get_docker_container_context = Mock(
-        return_value=DockerContainerContext(env_vars=env_vars)
+        return_value=DockerContainerContext()
     )
     handler._get_image = Mock(return_value="test-image")
     handler._get_job_id = Mock(return_value="job-id")
     handler._get_task_id = Mock(return_value="task-id")
     handler._get_or_create_job = Mock()
+
+    step = ExecutionStep(
+        handle=StepHandle.parse_from_key("some_step"),
+        job_name="test-job",
+        step_inputs=[],
+        step_outputs=[],
+        tags={},
+        pool=None,
+    )
     context = Mock()
-    context.execute_step_args.step_keys_to_execute = ["some_step"]
+    context.get_step_context.return_value = Mock(
+        spec=IStepContext, step=step, job_name=step.job_name, event_tags={}
+    )
+    context.execute_step_args.step_keys_to_execute = [step.key]
     context.execute_step_args.get_command_args.return_value = [
         "dagster",
         "api",
         "execute_step",
     ]
     context.execute_step_args.get_command_env.return_value = []
-    context.dagster_run.job_name = "test-job"
+    context.dagster_run.job_name = step.job_name
     context.dagster_run.run_id = "run-id"
+    return handler, context
 
-    with (
-        patch(
-            "cfa_dagster.azure_batch.executor."
-            "get_profile_asset_observation_env",
-            return_value={},
-        ),
-        patch("cfa_dagster.azure_batch.executor.DagsterEvent") as events,
-    ):
-        list(handler.launch_step(context))
 
-    launch = events.engine_event.call_args_list[0].kwargs
-    metadata = launch["event_specific_data"].metadata
+def test_azure_batch_launch_reports_submission(azure_batch_step):
+    handler, context = azure_batch_step
+    events = handler.launch_step(context)
+    starting = next(events)
+    assert starting.event_type == DagsterEventType.STEP_WORKER_STARTING
+    assert starting.step_key == "some_step"
+    metadata = starting.engine_event_data.metadata
+    assert metadata["Azure Batch Task ID"].value == "task-id"
+    assert metadata["Azure Batch Job ID"].value == "job-id"
+    assert metadata["Azure Batch Pool ID"].value == "pool-id"
+    handler._batch_client.create_task.assert_not_called()
+
+    (submitted,) = events
+    assert submitted.is_engine_event
+    assert submitted.step_key == "some_step"
+    assert submitted.engine_event_data.error is None
+    metadata = submitted.engine_event_data.metadata
+    assert metadata["status_code"].value == 201
+    task = handler._batch_client.create_task.call_args.kwargs["task"]
+    assert metadata["length_of_command"].value == len(task.command_line)
+
+
+@pytest.mark.parametrize("include_password", [False, True])
+def test_azure_batch_launch_redacts_password_in_metadata_only(
+    azure_batch_step, include_password
+):
+    handler, context = azure_batch_step
+    env_vars = ["VISIBLE=value"]
+    if include_password:
+        env_vars.append("CFA_DG_PG_PASSWORD=test-password")
+    handler._get_docker_container_context.return_value = (
+        DockerContainerContext(env_vars=env_vars)
+    )
+
+    _, submitted = handler.launch_step(context)
+    metadata = submitted.engine_event_data.metadata
     logged_env = metadata["env_vars"].value
     task = handler._batch_client.create_task.call_args.kwargs["task"]
     actual_env = {
@@ -500,30 +540,9 @@ def test_azure_batch_launch_redacts_password_in_metadata_only(
     ],
 )
 def test_azure_batch_launch_reports_step_failure_before_reraising(
-    http_status, error_code
+    azure_batch_step, http_status, error_code
 ):
-    handler = AzureBatchStepHandler.__new__(AzureBatchStepHandler)
-    handler._batch_client = Mock()
-    handler._pool_id = "pool-id"
-    handler._subscription_id = "subscription-id"
-    handler._profiling = Mock(enabled=False)
-    handler._get_docker_container_context = Mock(
-        return_value=DockerContainerContext()
-    )
-    handler._get_image = Mock(return_value="test-image")
-    handler._get_job_id = Mock(return_value="job-id")
-    handler._get_task_id = Mock(return_value="task-id")
-    handler._get_or_create_job = Mock()
-    context = Mock()
-    context.execute_step_args.step_keys_to_execute = ["some_step"]
-    context.execute_step_args.get_command_args.return_value = [
-        "dagster",
-        "api",
-        "execute_step",
-    ]
-    context.execute_step_args.get_command_env.return_value = []
-    context.dagster_run.job_name = "test-job"
-    context.dagster_run.run_id = "run-id"
+    handler, context = azure_batch_step
     if http_status is None:
         error = RuntimeError("submission failed")
     else:
@@ -534,50 +553,45 @@ def test_azure_batch_launch_reports_step_failure_before_reraising(
         error = HttpResponseError(response=response)
     handler._batch_client.create_task.side_effect = error
 
-    with (
-        patch(
-            "cfa_dagster.azure_batch.executor."
-            "get_profile_asset_observation_env",
-            return_value={},
-        ),
-        patch("cfa_dagster.azure_batch.executor.DagsterEvent") as events,
-    ):
-        emitted = []
-        with pytest.raises(type(error)) as raised:
-            emitted.extend(handler.launch_step(context))
+    emitted = []
+    with pytest.raises(type(error)) as raised:
+        emitted.extend(handler.launch_step(context))
 
     assert raised.value is error
-    assert len(emitted) == 3
-    events.engine_event.assert_called_once()
-    assert (
-        events.engine_event.call_args.kwargs["message"]
-        == "Azure Batch launch details."
-    )
-    events.step_failure_event.assert_called_once()
-    assert emitted[-1] is events.step_failure_event.return_value
-    assert (
-        events.step_failure_event.call_args.args[0]
-        is context.get_step_context.return_value
-    )
-    failure = events.step_failure_event.call_args.kwargs
-    assert "some_step" in failure["message"]
-    assert "task-id" in failure["message"]
-    assert "job-id" in failure["message"]
-    details = failure["step_failure_data"]
-    assert "submission failed" in details.error.message
-    assert details.error.stack
-    assert details.error_source.value == "FRAMEWORK_ERROR"
-    assert (
-        details.user_failure_data.label == "Azure Batch task submission failed"
-    )
-    metadata = details.user_failure_data.metadata
+    starting, diagnostic, failure = emitted
+    assert all(event.step_key == "some_step" for event in emitted)
+    assert starting.event_type == DagsterEventType.STEP_WORKER_STARTING
+    assert diagnostic.is_engine_event
+    assert "Failed to submit" in diagnostic.message
+    assert "task-id" in diagnostic.message
+    assert "job-id" in diagnostic.message
+    metadata = diagnostic.engine_event_data.metadata
     assert metadata["operation"].value == "create_task"
     assert metadata["status_code"].value == http_status
     assert metadata["error_code"].value == error_code
     assert metadata["Azure Batch Task ID"].value == "task-id"
     assert metadata["Azure Batch Job ID"].value == "job-id"
     assert metadata["Azure Batch Pool ID"].value == "pool-id"
+    assert failure.is_step_failure
+    details = failure.step_failure_data
+    assert details.error == diagnostic.engine_event_data.error
+    assert "submission failed" in details.error.message
+    assert details.error.stack
+    assert details.error_source.value == "FRAMEWORK_ERROR"
+    assert details.user_failure_data is None
     handler._batch_client.terminate_task.assert_not_called()
+
+
+def test_azure_batch_termination_reports_accepted_request(azure_batch_step):
+    handler, context = azure_batch_step
+    terminating, accepted = handler.terminate_step(context)
+
+    assert terminating.is_engine_event
+    assert accepted.is_engine_event
+    assert terminating.step_key == accepted.step_key == "some_step"
+    assert accepted.engine_event_data.error is None
+    assert accepted.engine_event_data.metadata["status_code"].value == 204
+    context.get_step_context.return_value.log.warning.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -593,14 +607,9 @@ def test_azure_batch_launch_reports_step_failure_before_reraising(
     ],
 )
 def test_azure_batch_termination_only_ignores_task_not_found(
-    status_code, error_code, ignored
+    azure_batch_step, status_code, error_code, ignored
 ):
-    handler = AzureBatchStepHandler.__new__(AzureBatchStepHandler)
-    handler._batch_client = Mock()
-    handler._get_job_id = Mock(return_value="job-id")
-    handler._get_task_id = Mock(return_value="task-id")
-    context = Mock()
-    context.execute_step_args.step_keys_to_execute = ["some_step"]
+    handler, context = azure_batch_step
 
     if status_code is None:
         error = RuntimeError("termination failed")
@@ -618,23 +627,41 @@ def test_azure_batch_termination_only_ignores_task_not_found(
         error = error_type(response=response)
     handler._batch_client.terminate_task.side_effect = error
 
-    with patch("cfa_dagster.azure_batch.executor.DagsterEvent") as events:
-        if ignored:
-            emitted = list(handler.terminate_step(context))
-            assert len(emitted) == 2
-            result = events.engine_event.call_args.kwargs
-            assert "nothing to terminate" in result["message"]
-            metadata = result["event_specific_data"].metadata
-            assert metadata["status_code"].value == 404
-            assert metadata["error_code"].value == "TaskNotFound"
-        else:
-            with pytest.raises(type(error)) as raised:
-                list(handler.terminate_step(context))
-            assert raised.value is error
-            assert (
-                "Could NOT gracefully terminate"
-                in events.engine_event.call_args.kwargs["message"]
-            )
+    emitted = []
+    if ignored:
+        emitted.extend(handler.terminate_step(context))
+    else:
+        with pytest.raises(type(error)) as raised:
+            emitted.extend(handler.terminate_step(context))
+        assert raised.value is error
+
+    terminating, result = emitted
+    assert terminating.is_engine_event
+    assert result.is_engine_event
+    assert terminating.step_key == result.step_key == "some_step"
+    metadata = result.engine_event_data.metadata
+    assert metadata["status_code"].value == status_code
+    assert metadata["error_code"].value == error_code
+    warning = context.get_step_context.return_value.log.warning
+    if status_code == 404:
+        warning.assert_called_once()
+        message = warning.call_args.args[0]
+        assert "HTTP 404" in message
+        assert "task-id" in message
+        assert "job-id" in message
+        assert "some_step" in message
+        if error_code:
+            assert error_code in message
+    else:
+        warning.assert_not_called()
+
+    if ignored:
+        assert "nothing to terminate" in result.message
+        assert result.engine_event_data.error is None
+    else:
+        assert "Failed to terminate" in result.message
+        assert "termination failed" in result.engine_event_data.error.message
+        assert result.engine_event_data.error.stack
     handler._batch_client.terminate_task.assert_called_once()
 
 

@@ -18,10 +18,7 @@ from dagster._core.definitions.executor_definition import (
     multiple_process_executor_requirements,
 )
 from dagster._core.events import DagsterEvent, EngineEventData
-from dagster._core.execution.plan.objects import (
-    StepFailureData,
-    UserFailureData,
-)
+from dagster._core.execution.plan.objects import StepFailureData
 from dagster._core.execution.retries import RetryMode
 from dagster._core.executor.base import Executor
 from dagster._core.executor.init import InitExecutorContext
@@ -416,6 +413,7 @@ class AzureBatchStepHandler(StepHandler):
         step_image = self._get_image(step_handler_context)
         validate_docker_image(step_image)
         step_key = self._get_step_key(step_handler_context)
+        step_context = step_handler_context.get_step_context(step_key)
         execute_step_args = step_handler_context.execute_step_args
 
         job_id = self._get_job_id(step_handler_context)
@@ -431,9 +429,7 @@ class AzureBatchStepHandler(StepHandler):
         )
         env_vars["DAGSTER_RUN_ID"] = step_handler_context.dagster_run.run_id
         env_vars["DAGSTER_RUN_STEP_KEY"] = step_key
-        asset_observation_env = get_profile_asset_observation_env(
-            step_handler_context.get_step_context(step_key)
-        )
+        asset_observation_env = get_profile_asset_observation_env(step_context)
         env_vars.update(asset_observation_env)
 
         # Update env_vars with the command args
@@ -507,79 +503,68 @@ class AzureBatchStepHandler(StepHandler):
             user_identity=user_identity,
         )
 
-        # Logs event for submitting the task to batch
+        task_metadata = {
+            "Azure Batch Task ID": task_id,
+            "Azure Batch Job ID": job_id,
+            "Azure Batch Pool ID": self._pool_id,
+        }
         yield DagsterEvent.step_worker_starting(
-            step_handler_context.get_step_context(step_key),
-            message=(
-                f"Submitting to Azure batch - task: {task_id}, job: {job_id}, pool: {self._pool_id}"
-            ),
-            metadata={
-                "Azure Batch Job ID": job_id,
-                "Azure Batch Pool ID": self._pool_id,
-            },
+            step_context,
+            message=f'Submitting Azure Batch task {task_id} for step "{step_key}".',
+            metadata=task_metadata,
         )
 
-        # Expanded metadata for debugging
         launch_metadata = {
-            "length_of_command": len(command),
+            **task_metadata,
+            "operation": "create_task",
+            "length_of_command": len(task.command_line),
             "command": command,
             "env_vars": {
                 name: "[REDACTED]" if name == "CFA_DG_PG_PASSWORD" else value
                 for name, value in env_vars.items()
             },
         }
-
-        # Event to log our command information, etc.
-        yield DagsterEvent.engine_event(
-            step_handler_context.get_step_context(step_key),
-            message="Azure Batch launch details.",
-            event_specific_data=EngineEventData(metadata=launch_metadata),
-        )
-
         try:
             status_code = self._batch_client.create_task(
                 job_id=job_id,
                 task=task,
                 cls=lambda response, _, __: response.http_response.status_code,
             )
-            yield DagsterEvent.engine_event(
-                step_handler_context.get_step_context(step_key),
-                message=f"Create task for {step_key}/{task_id}/{job_id} submitted without tripping an error synchronously.",
-                event_specific_data=EngineEventData(
-                    metadata={"status_code": status_code}
-                ),
-            )
-
         except Exception as err:
-            # err is equivalent to sys.exc_info()[1] #
-            # https://www.tutorialspoint.com/python/python_sys_exc_info_method.htm
-            # https://python.readthedocs.io/fr/stable/library/sys.html#sys.exc_info
-
             error_info = serializable_error_info_from_exc_info(sys.exc_info())
-            yield DagsterEvent.step_failure_event(
-                step_handler_context.get_step_context(step_key),
+            batch_error = getattr(err, "error", None)
+            error_metadata = {
+                **launch_metadata,
+                "status_code": getattr(err, "status_code", None),
+                "error_code": getattr(batch_error, "code", None),
+            }
+            yield DagsterEvent.engine_event(
+                step_context,
                 message=(
                     f"Failed to submit Azure Batch task {task_id} "
-                    f"in job {job_id} for step {step_key}."
+                    f'in job {job_id} for step "{step_key}".'
                 ),
-                step_failure_data=StepFailureData(
+                event_specific_data=EngineEventData(
                     error=error_info,
-                    user_failure_data=UserFailureData(
-                        label="Azure Batch task submission failed",
-                        metadata={
-                            "operation": "create_task",
-                            "status_code": getattr(err, "status_code", None),
-                            "error_code": getattr(
-                                getattr(err, "error", None), "code", None
-                            ),
-                            "Azure Batch Task ID": task_id,
-                            "Azure Batch Job ID": job_id,
-                            "Azure Batch Pool ID": self._pool_id,
-                        },
-                    ),
+                    metadata=error_metadata,
+                ),
+            )
+            yield DagsterEvent.step_failure_event(
+                step_context=step_context,
+                step_failure_data=StepFailureData(
+                    error=error_info, user_failure_data=None
                 ),
             )
             raise
+
+        # The worker reports STEP_WORKER_STARTED and STEP_SUCCESS itself.
+        yield DagsterEvent.engine_event(
+            step_context,
+            message=f"Submitted Azure Batch task {task_id} in job {job_id}.",
+            event_specific_data=EngineEventData(
+                metadata={**launch_metadata, "status_code": status_code}
+            ),
+        )
 
     def check_step_health(
         self, step_handler_context: StepHandlerContext
@@ -664,12 +649,17 @@ class AzureBatchStepHandler(StepHandler):
         self, step_handler_context: StepHandlerContext
     ) -> Iterator[DagsterEvent]:
         step_key = self._get_step_key(step_handler_context)
+        step_context = step_handler_context.get_step_context(step_key)
         job_id = self._get_job_id(step_handler_context)
         task_id = self._get_task_id(step_handler_context)
 
+        # Engine event #1 announces the attempt to terminate
         yield DagsterEvent.engine_event(
-            step_handler_context.get_step_context(step_key),
-            message=f"Terminating Azure Batch task {task_id} in job {job_id} for step {step_key}.",
+            step_context,
+            message=(
+                f"Terminating Azure Batch task {task_id} "
+                f'in job {job_id} for step "{step_key}".'
+            ),
             event_specific_data=EngineEventData(),
         )
 
@@ -679,38 +669,64 @@ class AzureBatchStepHandler(StepHandler):
                 task_id=task_id,
                 cls=lambda response, _, __: response.http_response.status_code,
             )
-            yield DagsterEvent.engine_event(
-                step_handler_context.get_step_context(step_key),
-                message=f"Terminate task for {step_key}/{task_id}/{job_id} submitted without tripping an error synchronously.",
-                event_specific_data=EngineEventData(
-                    metadata={"status_code": status_code}
-                ),
-            )
         except Exception as err:
-            # Cleanup may follow a failed launch that never created the task.
-            if (
-                isinstance(err, HttpResponseError)
-                and err.status_code == 404
-                and err.error is not None
-                and err.error.code == "TaskNotFound"
-            ):
+            batch_error = getattr(err, "error", None)
+            error_metadata = {
+                "status_code": getattr(err, "status_code", None),
+                "error_code": getattr(batch_error, "code", None),
+            }
+            
+            if isinstance(err, HttpResponseError) and err.status_code == 404:
+                error_code = error_metadata["error_code"]
+                detail = f" ({error_code})" if error_code else ""
+
+                # Always warn about a 404 error in yellow, in the dagster gui
+                step_context.log.warning(
+                    f"Azure Batch returned HTTP 404 {detail} while terminating "
+                    f'task {task_id} in job {job_id} for step "{step_key}".'
+                )
+
+                # A failed launch may never have created the task.
+                if error_code == "TaskNotFound":
+
+                    # TaskNotFound Engine event - TaskNotFound is very common, so log that
+                    yield DagsterEvent.engine_event(
+                        step_context,
+                        message=(
+                            f"Azure Batch task {task_id} in job {job_id} "
+                            "does not exist; nothing to terminate."
+                        ),
+                        event_specific_data=EngineEventData(
+                            metadata=error_metadata
+                        ),
+                    )
+                    return
+
+            # Generic Failure Engine Event - generic failures to terminate.
+            else: 
                 yield DagsterEvent.engine_event(
-                    step_handler_context.get_step_context(step_key),
+                    step_context,
                     message=(
-                        f"Azure Batch task {task_id} in job {job_id} "
-                        "does not exist; nothing to terminate."
+                        f"Failed to terminate Azure Batch task {task_id} "
+                        f'in job {job_id} for step "{step_key}".'
                     ),
                     event_specific_data=EngineEventData(
-                        metadata={
-                            "status_code": err.status_code,
-                            "error_code": err.error.code,
-                        }
+                        error=serializable_error_info_from_exc_info(
+                            sys.exc_info()
+                        ),
+                        metadata=error_metadata,
                     ),
                 )
                 return
-            yield DagsterEvent.engine_event(
-                step_handler_context.get_step_context(step_key),
-                message=f"Could NOT gracefully terminate Azure Batch task {task_id} in job {job_id} for step {step_key}.",
-                event_specific_data=EngineEventData(),
-            )
-            raise
+
+        # Success Engine Event
+        yield DagsterEvent.engine_event(
+            step_context,
+            message=(
+                "Azure Batch accepted the termination request for task "
+                f"{task_id} in job {job_id}."
+            ),
+            event_specific_data=EngineEventData(
+                metadata={"status_code": status_code}
+            ),
+        )
